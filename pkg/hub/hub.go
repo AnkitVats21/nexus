@@ -62,6 +62,8 @@ type Config struct {
 	Version string
 	// Board tokens accepted in the hello. Empty: every board is refused.
 	Tokens []string
+	// Agent tokens accepted in the hello for role "agent". Empty: every agent is refused.
+	AgentTokens []string
 	// The dashboard build to serve ("" = none).
 	WebDir string
 	Log    *slog.Logger
@@ -96,8 +98,9 @@ type Hub struct {
 	log *slog.Logger
 
 	mu        sync.Mutex
-	edges     map[string]*edge // by id
-	board     *edge            // the edge with the state role (the dashboard's)
+	edges     map[string]*edge       // by id
+	agents    map[string]*agentEntry // by id
+	board     *edge                  // the edge with the state role (the dashboard's)
 	lastState []byte
 	browsers  map[*browser]struct{}
 
@@ -141,6 +144,12 @@ type edgeRoles struct {
 	State      *struct {
 		HTTPPort int `json:"http_port"`
 	} `json:"state,omitempty"`
+	Agent *agentRole `json:"agent,omitempty"`
+}
+
+type agentRole struct {
+	App       string `json:"app"`
+	Interrupt string `json:"interrupt"`
 }
 
 type playerRole struct {
@@ -185,6 +194,7 @@ func New(cfg Config) *Hub {
 		cfg:        cfg,
 		log:        cfg.Log.With("component", "hub"),
 		edges:      map[string]*edge{},
+		agents:     map[string]*agentEntry{},
 		browsers:   map[*browser]struct{}{},
 		transcript: NewTranscript(),
 		voices:     map[string]*voiceSession{},
@@ -245,14 +255,22 @@ func (h *Hub) Handler() http.Handler {
 // Edges
 // ─────────────────────────────────────────────────────────────────────────────
 
-func (h *Hub) tokenOK(token string) bool {
+func tokensMatch(list []string, token string) bool {
 	ok := false
-	for _, t := range h.cfg.Tokens {
+	for _, t := range list {
 		if t != "" && subtle.ConstantTimeCompare([]byte(t), []byte(token)) == 1 {
 			ok = true
 		}
 	}
 	return ok
+}
+
+func (h *Hub) tokenOK(token string) bool {
+	return tokensMatch(h.cfg.Tokens, token)
+}
+
+func (h *Hub) agentTokenOK(token string) bool {
+	return tokensMatch(h.cfg.AgentTokens, token)
 }
 
 func (h *Hub) serveEdge(w http.ResponseWriter, r *http.Request) {
@@ -268,6 +286,10 @@ func (h *Hub) serveEdge(w http.ResponseWriter, r *http.Request) {
 	var hello helloMsg
 	if err != nil || typ != websocket.MessageText || json.Unmarshal(data, &hello) != nil || hello.Type != "hello" || hello.ID == "" {
 		conn.Close(websocket.StatusPolicyViolation, "expected hello")
+		return
+	}
+	if hello.Kind == "agent" || (hello.Roles != nil && hello.Roles.Agent != nil) {
+		h.serveAgent(conn, hello)
 		return
 	}
 	if !h.tokenOK(hello.Token) {
@@ -705,6 +727,7 @@ func (h *Hub) serveStatus(w http.ResponseWriter, r *http.Request) {
 		edges = append(edges, ed)
 	}
 	status["edges"] = edges
+	status["agents"] = h.agentStatusesLocked()
 	h.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(status)
@@ -714,6 +737,10 @@ func (h *Hub) serveStatus(w http.ResponseWriter, r *http.Request) {
 
 // pinger drops a connection that stops answering pings.
 func (h *Hub) pinger(ctx context.Context, conn *websocket.Conn, drop func(error)) {
+	h.pingerWithPong(ctx, conn, nil, drop)
+}
+
+func (h *Hub) pingerWithPong(ctx context.Context, conn *websocket.Conn, onPong func(), drop func(error)) {
 	t := time.NewTicker(pingInterval)
 	defer t.Stop()
 	for {
@@ -729,6 +756,9 @@ func (h *Hub) pinger(ctx context.Context, conn *websocket.Conn, drop func(error)
 					drop(fmt.Errorf("no pong: %w", err))
 				}
 				return
+			}
+			if onPong != nil {
+				onPong()
 			}
 		}
 	}
@@ -770,6 +800,9 @@ func (r edgeRoles) String() string {
 	}
 	if r.State != nil {
 		names = append(names, "state")
+	}
+	if r.Agent != nil {
+		names = append(names, "agent")
 	}
 	return strings.Join(names, ",")
 }

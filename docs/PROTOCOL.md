@@ -239,7 +239,44 @@ own `/api/ws`, and forwards a browser's `{"cmd": ...}` to the board as is.
 The hub proxies `/api/*` to the board's HTTP server (its address as the hub
 sees it, port `state.http_port`).
 
-## 7. Versions
+## 7. Agents (role `agent`, draft)
+
+An AI coding agent (via `nexus-pet`) connects on `/hub/edge` with a separate
+agent token (`--agent-token-file`; board tokens are refused for agents and
+agent tokens are refused for boards).
+
+Agent, `hello`:
+
+```json
+{"type": "hello", "proto": 2, "id": "agent-claude", "name": "Claude",
+ "kind": "agent", "token": "...",
+ "roles": {"agent": {"app": "claude-code", "interrupt": "tmux"}}}
+```
+
+Hub, `welcome` (no `voice` or `music`; agents only get `room_tools`):
+
+```json
+{"type": "welcome", "hub": "nexus-hub 0.1.0", "proto": 2,
+ "room_tools": [
+   {"name": "notify", "description": "...", "input_schema": {}, "risk": "read"}
+ ]}
+```
+
+- `risk` is `"read"`, `"act"` or `"outward"`.
+
+| Direction | Message | Content |
+|---|---|---|
+| agent → hub | `agent_call` | `id`, `tool`, `args`: invoke a room tool |
+| hub → agent | `agent_result` | `id`, `result` (MCP `CallToolResult`: `content`, `isError`) |
+| agent → hub | `agent_status` | `line`, `state` (`idle`, `working`, `waiting`, `done`, `failed`); no reply |
+
+Draft M2 room tools:
+- `notify(text, level?, verbatim?, wait?)`: `POST /api/announce` on the board (`text` ≤ 600 bytes; `level`: `info`, `done`, `needs_answer`, `failed`, `urgent`). With `wait: true`, polls `GET /api/announce/{id}` until `spoken`, `chimed`, `skipped` or `cancelled` (up to 90 s).
+- `announce(text)`: as `notify` with `level: "urgent"`.
+- `say_verbatim(text)`: as `notify` with `verbatim: true`, `level: "info"`.
+- `set_status(line, state?)`: updates the hub's in-memory agent registry.
+
+## 8. Versions
 
 `proto` goes up when a message changes meaning. The hub accepts every
 version it knows and answers with the lowest of the two. New optional fields

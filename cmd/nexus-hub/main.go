@@ -30,6 +30,8 @@ func main() {
 	listen := flag.String("listen", ":8380", "address to listen on")
 	tokenFile := flag.String("token-file", filepath.Join(home, ".config", "nexus", "hub_tokens"),
 		"board tokens, one per line (the board's hub token must be one of them)")
+	agentTokenFile := flag.String("agent-token-file", filepath.Join(home, ".config", "nexus", "agent_tokens"),
+		"agent tokens, one per line (missing: agents refused)")
 	webDir := flag.String("web", "", "dashboard build to serve (nexus-dashboard: npm run build -- --mode device, then dist/)")
 	mdns := flag.Bool("mdns", true, "advertise _nexus-hub._tcp so boards find the hub")
 	mdnsIface := flag.String("mdns-iface", "", "interfaces to advertise on, comma-separated (default: the LAN ones)")
@@ -81,6 +83,15 @@ func main() {
 		log.Error("No board tokens", "file", *tokenFile, "err", err)
 		fmt.Fprintf(os.Stderr, "Create it with one random token per line (chmod 600), and give the board the same token (POST /api/hub {\"token\": ...}).\n")
 		os.Exit(1)
+	}
+	agentTokens, err := readTokens(*agentTokenFile)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			log.Info("no agent tokens; agents refused", "file", *agentTokenFile)
+		} else {
+			log.Warn("no agent tokens; agents refused", "file", *agentTokenFile, "err", err)
+		}
+		agentTokens = nil
 	}
 	if *webDir != "" {
 		if st, err := os.Stat(filepath.Join(*webDir, "index.html")); err != nil || st.IsDir() {
@@ -165,7 +176,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	h := hub.New(hub.Config{Version: version, Tokens: tokens, WebDir: *webDir, Log: log,
+	h := hub.New(hub.Config{Version: version, Tokens: tokens, AgentTokens: agentTokens, WebDir: *webDir, Log: log,
 		GeminiKey: geminiKey, Uplink: *uplink, MCP: mcp, Tracks: tracks, Cache: cache, BluetoothAPI: bt,
 		Directory: *directory, DirectoryAll: *directoryAll})
 	srv := &http.Server{Addr: *listen, Handler: h.Handler(), ReadHeaderTimeout: 10 * time.Second}
