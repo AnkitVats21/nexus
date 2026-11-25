@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"nexus/pkg/pluto"
 )
 
 const agentQueueLen = 64
@@ -27,14 +29,6 @@ type agentEntry struct {
 	conn        *websocket.Conn
 	send        chan []byte
 	cancel      context.CancelFunc
-}
-
-func validAgentState(s string) bool {
-	switch s {
-	case "idle", "working", "waiting", "done", "failed":
-		return true
-	}
-	return false
 }
 
 func (h *Hub) serveAgent(conn *websocket.Conn, hello helloMsg) {
@@ -93,7 +87,7 @@ func (h *Hub) serveAgent(conn *websocket.Conn, hello helloMsg) {
 		"type":       "welcome",
 		"hub":        "nexus-hub " + h.cfg.Version,
 		"proto":      proto,
-		"room_tools": roomToolDecls(),
+		"room_tools": pluto.Decls(),
 	})
 	if err := h.writeNow(conn, welcome); err != nil {
 		h.dropAgent(a, conn, cancel, err)
@@ -197,12 +191,12 @@ func (h *Hub) fromAgent(ctx context.Context, a *agentEntry, send chan<- []byte, 
 }
 
 func (h *Hub) runAgentCall(ctx context.Context, a *agentEntry, send chan<- []byte, id, toolName string, args json.RawMessage) {
-	var res RoomResult
-	tool, ok := lookupRoomTool(toolName)
+	var res pluto.Result
+	tool, ok := pluto.Lookup(toolName)
 	if !ok {
-		res = roomError("unknown tool: " + toolName)
+		res = pluto.Error("unknown tool: " + toolName)
 	} else {
-		res = tool.Run(ctx, a, args)
+		res = tool.Run(ctx, agentRoom{a}, args)
 	}
 	msg, _ := json.Marshal(map[string]any{
 		"type":   "agent_result",
@@ -222,7 +216,7 @@ func (h *Hub) updateAgentStatus(a *agentEntry, line, state string) {
 		a.line = line
 	}
 	if state != "" {
-		if validAgentState(state) {
+		if pluto.ValidState(state) {
 			if a.state != state {
 				a.stateSince = time.Now()
 			}

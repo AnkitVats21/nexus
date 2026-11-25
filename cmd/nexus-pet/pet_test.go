@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -94,7 +96,7 @@ func startPetListening(t *testing.T, f *fakeHub) (*hubLink, *mcpBridge, context.
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	link := newHubLink(linkConfig{HubURL: "ws" + strings.TrimPrefix(srv.URL, "http") + edgePath,
 		ID: "agent-test", Name: "Claude", App: "claude-code", Interrupt: "none", Token: "tok", Version: "test"}, log)
-	bridge := newMCPBridge(link, "test", log)
+	bridge := newMCPBridge(link, "test", instructionsFor("listen", "Claude"), log)
 	ls := newListeners()
 	link.onMessage = ls.deliver
 	go link.run(ctx)
@@ -232,7 +234,7 @@ func TestMessageReachesListener(t *testing.T) {
 	ackCount := func() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.acks) }
 
 	// Nobody listening yet: the hub hears listening=false.
-	f.push <- []byte(`{"type":"agent_message","id":"m1","text":"Check the build","raw":"tell claude to check the build"}`)
+	f.push <- []byte(`{"type":"agent_message","id":"m1","text":"Check the build"}`)
 	waitFor(t, "the first ack", func() bool { return ackCount() == 1 })
 
 	out := &syncBuffer{}
@@ -241,7 +243,7 @@ func TestMessageReachesListener(t *testing.T) {
 	go listen(lctx, path, out, io.Discard)
 	waitFor(t, "the listener", func() bool { return ls.count() == 1 })
 
-	f.push <- []byte(`{"type":"agent_message","id":"m2","text":"Check why the dashboard build is slow","raw":"tell claude to check why the dashboard build is slow"}`)
+	f.push <- []byte(`{"type":"agent_message","id":"m2","text":"Check why the dashboard build is slow"}`)
 	waitFor(t, "the second ack", func() bool { return ackCount() == 2 })
 	waitFor(t, "the printed line", func() bool { return strings.Contains(out.String(), "\n") })
 
@@ -253,8 +255,74 @@ func TestMessageReachesListener(t *testing.T) {
 	if f.acks[1]["id"] != "m2" || f.acks[1]["listening"] != true {
 		t.Fatalf("second ack %v", f.acks[1])
 	}
-	want := `[Pluto] Message from the user, by voice through the board: Check why the dashboard build is slow (their words, as transcribed: "tell claude to check why the dashboard build is slow")` + "\n"
+	want := `[Pluto] Message from the user, by voice through the board: Check why the dashboard build is slow` + "\n"
 	if out.String() != want {
 		t.Fatalf("listen printed %q", out.String())
+	}
+}
+
+func TestTypeIntoPane(t *testing.T) {
+	var got [][]string
+	oldRun, oldPause := tmuxRun, typePause
+	tmuxRun = func(args ...string) ([]byte, error) { got = append(got, args); return nil, nil }
+	typePause = 0
+	t.Cleanup(func() { tmuxRun, typePause = oldRun, oldPause })
+
+	if err := typeIntoPane("%7", agentMessage{ID: "m1", Text: "Check the build\nthen push"}); err != nil {
+		t.Fatal(err)
+	}
+	want := `[Pluto] Message from the user, by voice through the board: Check the build then push`
+	if len(got) != 2 || strings.Join(got[0], " ") != "send-keys -t %7 -l "+want || strings.Join(got[1], " ") != "send-keys -t %7 Enter" {
+		t.Fatalf("tmux calls %q", got)
+	}
+}
+
+func TestFindPaneFromAncestors(t *testing.T) {
+	t.Setenv("TMUX_PANE", "")
+	oldRun := tmuxRun
+	t.Cleanup(func() { tmuxRun = oldRun })
+	gp := parentPID(os.Getppid()) // the test binary's grandparent stands in for the pane's shell
+	if gp <= 1 {
+		t.Skip("no grandparent process")
+	}
+	tmuxRun = func(args ...string) ([]byte, error) {
+		return []byte("99999999 %1\n" + strconv.Itoa(gp) + " %42\n"), nil
+	}
+	if p, err := findPane(); err != nil || p != "%42" {
+		t.Fatalf("pane %q err %v", p, err)
+	}
+	t.Setenv("TMUX_PANE", "%3")
+	if p, _ := findPane(); p != "%3" {
+		t.Fatalf("pane %q, want $TMUX_PANE", p)
+	}
+}
+
+func TestListenOrTypeFallsBackToThePane(t *testing.T) {
+	var typed int
+	fail := false
+	oldRun, oldPause := tmuxRun, typePause
+	tmuxRun = func(args ...string) ([]byte, error) {
+		if fail {
+			return nil, io.ErrClosedPipe
+		}
+		typed++
+		return nil, nil
+	}
+	typePause = 0
+	t.Cleanup(func() { tmuxRun, typePause = oldRun, oldPause })
+	deliver := listenOrType(newListeners(), "%7", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if !deliver(agentMessage{ID: "m1", Text: "hi"}) || typed != 2 {
+		t.Fatalf("no listener: typed %d calls", typed)
+	}
+	fail = true
+	if deliver(agentMessage{ID: "m2", Text: "hi"}) {
+		t.Fatal("a failed send-keys counted as delivered")
+	}
+}
+
+func TestDropEventJSON(t *testing.T) {
+	got := dropEventJSON([]string{"Tests", `{"type":"agent-turn-complete","last-assistant-message":"OK"}`, "pass", "{not json"})
+	if strings.Join(got, " ") != "Tests pass {not json" {
+		t.Fatalf("%q", got)
 	}
 }

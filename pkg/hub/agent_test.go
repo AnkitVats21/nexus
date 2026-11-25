@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"nexus/pkg/pluto"
 )
 
 const testAgentToken = "test-agent-token"
@@ -129,10 +131,10 @@ func TestAgentWelcomeTools(t *testing.T) {
 		t.Fatalf("welcome: %v", welcome)
 	}
 	tools, ok := welcome["room_tools"].([]any)
-	if !ok || len(tools) != 4 {
+	if !ok || len(tools) != 5 {
 		t.Fatalf("room_tools: %v", welcome["room_tools"])
 	}
-	want := map[string]bool{"notify": false, "announce": false, "say_verbatim": false, "set_status": false}
+	want := map[string]bool{"notify": false, "announce": false, "say_verbatim": false, "ask": false, "set_status": false}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)
 		name, _ := tool["name"].(string)
@@ -262,9 +264,9 @@ func TestAgentNotifyAndVariants(t *testing.T) {
 }
 
 func TestAgentNotifyWait(t *testing.T) {
-	origPoll := roomPollInterval
-	roomPollInterval = 20 * time.Millisecond
-	t.Cleanup(func() { roomPollInterval = origPoll })
+	origPoll := pluto.PollInterval
+	pluto.PollInterval = 20 * time.Millisecond
+	t.Cleanup(func() { pluto.PollInterval = origPoll })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

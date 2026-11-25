@@ -33,8 +33,18 @@ type localReply struct {
 	Text string `json:"text,omitempty"`
 }
 
+func dirExists(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
 func socketPath(id string) string {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" { // an agent may start its MCP servers with a bare environment (Codex)
+		if run := fmt.Sprintf("/run/user/%d", os.Getuid()); dirExists(run) {
+			dir = run
+		}
+	}
 	if dir == "" {
 		dir = filepath.Join(os.TempDir(), fmt.Sprintf("nexus-pet-%d", os.Getuid()))
 	} else {
@@ -153,14 +163,20 @@ func runLocal(ctx context.Context, link *hubLink, req localRequest) localReply {
 	switch req.Op {
 	case "notify":
 		args, _ := json.Marshal(map[string]any{"text": req.Text, "level": req.Level})
-		raw, err := link.call(ctx, "notify", args)
+		raw, err := link.callRoom(ctx, "notify", args)
 		if err != nil {
 			return localReply{Text: err.Error()}
 		}
 		text, ok := resultText(raw)
 		return localReply{OK: ok, Text: text}
 	case "status":
+		if link.direct != nil {
+			_ = link.direct.SetStatus(req.Line, req.State)
+		}
 		if err := link.status(ctx, req.Line, req.State); err != nil {
+			if errors.Is(err, errNoHub) && link.direct != nil {
+				return localReply{OK: true, Text: "kept here (no hub)"}
+			}
 			return localReply{Text: err.Error()}
 		}
 		return localReply{OK: true}
@@ -236,9 +252,6 @@ func formatMessage(m agentMessage) string {
 	s := "[Pluto] Message from the user, by voice through the board: " + m.Text
 	if m.Verbatim {
 		s += " (dictated: take it exactly)"
-	}
-	if m.Raw != "" && m.Raw != m.Text {
-		s += fmt.Sprintf(" (their words, as transcribed: %q)", m.Raw)
 	}
 	return s
 }

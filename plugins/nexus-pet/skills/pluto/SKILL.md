@@ -28,7 +28,7 @@ The user can talk to you through the board ("tell Claude to ..."). Their
 words arrive as lines from `nexus-pet listen`:
 
 ```
-[Pluto] Message from the user, by voice through the board: Check why the dashboard build is slow (their words, as transcribed: "tell claude to check why the dashboard build is slow")
+[Pluto] Message from the user, by voice through the board: Check why the dashboard build is slow
 ```
 
 - **Start listening at the beginning of the session:** run
@@ -41,8 +41,7 @@ words arrive as lines from `nexus-pet listen`:
 - **It came from speech.** If the line is unclear, or asks for something
   destructive or outward (pushing, deleting, sending, spending), ask first:
   `notify` with `level: "needs_answer"` and wait for the answer, here or by
-  voice. "Their words" is the raw transcription; the first part is the voice
-  assistant's version of it.
+  voice. The text is the voice assistant's version of what they said.
 
 - If a tool says the board or the hub is unreachable, carry on and mention it
   in your answer here; don't retry in a loop.

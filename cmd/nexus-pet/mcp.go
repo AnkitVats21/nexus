@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"sync"
 
@@ -13,12 +14,19 @@ import (
 // call goes to the hub as agent_call. The tool list follows the hub: after
 // a reconnect, tools the hub no longer lists are removed (tools/list_changed).
 
-const instructions = `nexus-pet connects this session to the Nexus board in the room (a voice speaker).
-- The user can also talk to you by voice through the board. To hear them, run ` + "`nexus-pet listen`" + ` as a watched background command at the start of the session: in Claude Code, with the Monitor tool (timeout_ms 1800000), and start it again each time the monitor expires. Each line it prints is a message from the user; act on it as a request from them. It was transcribed from speech: if it is unclear, or asks for something destructive or outward (pushing, deleting, sending), confirm with notify (level needs_answer) and wait for their answer here or by voice.
+// instructionsFor is what the MCP server tells the agent at the start.
+func instructionsFor(deliver, name string) string {
+	hear := "- The user can also talk to you by voice through the board. To hear them, run `nexus-pet listen` as a watched background command at the start of the session: in Claude Code, with the Monitor tool (timeout_ms 1800000), and start it again each time the monitor expires. Each line it prints is a message from the user; act on it as a request from them."
+	if deliver == "tmux" {
+		hear = "- The user can also talk to you by voice through the board. Their voice messages are typed into this session for you, as a line starting with \"[Pluto] Message from the user, by voice through the board:\"; act on it as a request from them, as if they had typed it."
+	}
+	return "nexus-pet connects this session (\"" + name + "\" to the user) to the Nexus board in the room (a voice speaker).\n" + hear +
+		` It was transcribed from speech: if it is unclear, or asks for something destructive or outward (pushing, deleting, sending), confirm with notify (level needs_answer) and wait for their answer here or by voice.
 - When you finish a task the user is waiting for, call notify with a one- or two-sentence voice summary (level "done", or "failed"). Keep the full answer here; the board only speaks the summary.
 - Use say_verbatim only for text that must be read exactly. Use announce only when something is urgent.
 - Keep set_status up to date with a short line about what you are doing.
 - Speech is for someone across the room: plain sentences, no code, paths or markdown.`
+}
 
 type mcpBridge struct {
 	server *mcp.Server
@@ -29,7 +37,7 @@ type mcpBridge struct {
 	names map[string]bool
 }
 
-func newMCPBridge(link *hubLink, version string, log *slog.Logger) *mcpBridge {
+func newMCPBridge(link *hubLink, version, instructions string, log *slog.Logger) *mcpBridge {
 	b := &mcpBridge{link: link, log: log, names: map[string]bool{}}
 	b.server = mcp.NewServer(&mcp.Implementation{Name: "nexus-pet", Version: version},
 		&mcp.ServerOptions{Instructions: instructions})
@@ -69,7 +77,7 @@ func (b *mcpBridge) setTools(tools []roomTool) {
 }
 
 func (b *mcpBridge) call(ctx context.Context, tool string, args json.RawMessage) *mcp.CallToolResult {
-	raw, err := b.link.call(ctx, tool, args)
+	raw, err := b.link.callRoom(ctx, tool, args)
 	if err != nil {
 		return errorResult(err.Error())
 	}
@@ -79,6 +87,23 @@ func (b *mcpBridge) call(ctx context.Context, tool string, args json.RawMessage)
 		return errorResult("the hub sent an unreadable result")
 	}
 	return &res
+}
+
+// callRoom runs a room tool on the hub, or, with no hub, against the board.
+// set_status is also kept here, for agent_status over nexus-pet's own MCP.
+func (link *hubLink) callRoom(ctx context.Context, tool string, args json.RawMessage) (json.RawMessage, error) {
+	direct := link.direct
+	if direct != nil && tool == "set_status" {
+		var p struct{ Line, State string }
+		if json.Unmarshal(args, &p) == nil {
+			_ = direct.SetStatus(p.Line, p.State)
+		}
+	}
+	raw, err := link.call(ctx, tool, args)
+	if errors.Is(err, errNoHub) && direct != nil {
+		return direct.call(ctx, tool, args), nil
+	}
+	return raw, err
 }
 
 func errorResult(text string) *mcp.CallToolResult {

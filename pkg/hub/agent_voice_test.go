@@ -64,7 +64,7 @@ func TestTellAgentDelivered(t *testing.T) {
 		t.Fatalf("result %v", res)
 	}
 	m := <-got
-	if m["text"] != "Check why the build is slow" || m["raw"] != "tell claude to check why the build is slow" || m["verbatim"] != false {
+	if m["text"] != "Check why the build is slow" || m["raw"] != nil || m["verbatim"] != false {
 		t.Fatalf("agent_message %v", m)
 	}
 }
@@ -150,7 +150,24 @@ func TestAgentVoiceDeclarations(t *testing.T) {
 	for _, d := range agentVoiceToolDeclarations() {
 		names[d["name"].(string)] = true
 	}
-	if !names[tellAgentToolName] || !names[agentStatusToolName] || len(names) != 2 {
+	if !names[tellAgentToolName] || !names[agentStatusToolName] || !names[stopAgentToolName] || len(names) != 3 {
 		t.Fatalf("declarations %v", names)
+	}
+}
+
+// A board in standalone mode declares tell_agent from nexus-pet's MCP; on the
+// hub, the hub's own declaration takes its place (declared once).
+func TestBoardAgentToolsReplacedByTheHub(t *testing.T) {
+	setup := boardSetup()
+	setup["tools"] = []any{map[string]any{"functionDeclarations": []any{
+		map[string]any{"name": "set_volume"}, map[string]any{"name": "tell_agent", "description": "from nexus-pet"}}}}
+	h := New(Config{GeminiKey: "k"})
+	v := h.voiceFor("x")
+	v.start = sessionStartMsg{Setup: setup}
+	v.agentTools = true
+	data, _ := v.buildSetupLocked()
+	s := string(data)
+	if strings.Count(s, `"tell_agent"`) != 1 || strings.Contains(s, "from nexus-pet") || !strings.Contains(s, `"agent_status"`) {
+		t.Fatalf("setup: %s", s)
 	}
 }

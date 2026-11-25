@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"nexus/pkg/pluto"
 )
 
 // Gemini's side of Pluto (design 4.3, M3): in a hub voice session Gemini can
@@ -15,32 +17,33 @@ import (
 // doing (agent_status). Offered only when the hub accepts agents at all.
 
 const (
-	tellAgentToolName   = "tell_agent"
-	agentStatusToolName = "agent_status"
+	tellAgentToolName   = pluto.TellAgentName
+	agentStatusToolName = pluto.AgentStatusName
+	stopAgentToolName   = pluto.StopAgentName
 )
 
 // agentAckTimeout bounds the wait for nexus-pet's agent_ack (a var for tests).
 var agentAckTimeout = 3 * time.Second
 
-var agentVoiceToolNames = map[string]bool{tellAgentToolName: true, agentStatusToolName: true}
+var agentVoiceToolNames = map[string]bool{tellAgentToolName: true, agentStatusToolName: true, stopAgentToolName: true}
 
+// agentVoiceToolDeclarations are pkg/pluto's agent tools in Gemini's schema.
 func agentVoiceToolDeclarations() []map[string]any {
 	str := func(desc string) map[string]any { return map[string]any{"type": "STRING", "description": desc} }
 	return []map[string]any{
-		{"name": tellAgentToolName,
-			"description": "Passes a message from the user to a coding agent on their laptop (Claude, for example). " +
-				"Use for 'tell Claude to …', 'ask Claude …', 'Claude, …'. Say in a few words what happened: " +
-				"delivered, not listening (its session is not watching for messages), or offline (and since when).",
+		{"name": tellAgentToolName, "description": pluto.TellAgentDescription,
 			"parameters": map[string]any{"type": "OBJECT", "required": []string{"text"}, "properties": map[string]any{
-				"agent":    str("The agent's name, e.g. 'Claude'; omit when there is only one."),
-				"text":     str("The message for the agent, in the user's words as closely as possible."),
-				"verbatim": map[string]any{"type": "BOOLEAN", "description": "True when the user dictated an exact text to pass on."},
+				"agent":    str(pluto.AgentArgDescription),
+				"text":     str(pluto.TextArgDescription),
+				"verbatim": map[string]any{"type": "BOOLEAN", "description": pluto.VerbatimArgDescription},
 			}}},
-		{"name": agentStatusToolName,
-			"description": "Says whether a coding agent is online and what it is doing (its state and status line, since when), " +
-				"or when it was last seen. Use for 'what is Claude doing', 'is Claude done', 'is Claude there'.",
+		{"name": agentStatusToolName, "description": pluto.AgentStatusDescription,
 			"parameters": map[string]any{"type": "OBJECT", "properties": map[string]any{
-				"agent": str("The agent's name; omit for all of them."),
+				"agent": str(pluto.StatusAgentDescription),
+			}}},
+		{"name": stopAgentToolName, "description": pluto.StopAgentDescription,
+			"parameters": map[string]any{"type": "OBJECT", "properties": map[string]any{
+				"agent": str(pluto.AgentArgDescription),
 			}}},
 	}
 }
@@ -103,16 +106,11 @@ func agentToolResult(v map[string]any) json.RawMessage {
 
 // tellAgent sends agent_message and waits briefly for nexus-pet's agent_ack.
 func (h *Hub) tellAgent(ctx context.Context, args json.RawMessage) json.RawMessage {
-	var p struct {
-		Agent    string `json:"agent"`
-		Text     string `json:"text"`
-		Verbatim bool   `json:"verbatim"`
-	}
+	var p pluto.TellAgentArgs
 	_ = json.Unmarshal(args, &p)
 	if strings.TrimSpace(p.Text) == "" {
 		return agentToolResult(map[string]any{"status": "error", "detail": "text is empty"})
 	}
-	raw := h.transcript.LastUserText()
 
 	h.mu.Lock()
 	a, why := h.pickAgentLocked(p.Agent)
@@ -142,7 +140,7 @@ func (h *Hub) tellAgent(ctx context.Context, args json.RawMessage) json.RawMessa
 		h.mu.Unlock()
 	}()
 
-	msg, _ := json.Marshal(map[string]any{"type": "agent_message", "id": id, "text": p.Text, "raw": raw, "verbatim": p.Verbatim})
+	msg, _ := json.Marshal(map[string]any{"type": "agent_message", "id": id, "text": p.Text, "verbatim": p.Verbatim})
 	select {
 	case send <- msg:
 	default:
@@ -158,11 +156,42 @@ func (h *Hub) tellAgent(ctx context.Context, args json.RawMessage) json.RawMessa
 			return agentToolResult(map[string]any{"status": "delivered", "agent": name})
 		}
 		return agentToolResult(map[string]any{"status": "not_listening", "agent": name,
-			"detail": name + " is online, but its session is not watching for messages (it needs nexus-pet listen running)"})
+			"detail": name + " is online, but its session is not taking messages (no nexus-pet listen running, and no tmux pane to type into)"})
 	case <-ctx.Done():
 		return agentToolResult(map[string]any{"status": "no_answer", "agent": name,
 			"detail": name + " did not confirm the message; it may not have arrived"})
 	}
+}
+
+// stopAgent interrupts the agent's turn: nexus-pet presses Escape in its tmux
+// pane. Without a pane it can't, and says so.
+func (h *Hub) stopAgent(args json.RawMessage) json.RawMessage {
+	var p struct {
+		Agent string `json:"agent"`
+	}
+	_ = json.Unmarshal(args, &p)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	a, why := h.pickAgentLocked(p.Agent)
+	if a == nil {
+		return agentToolResult(map[string]any{"status": "error", "detail": why})
+	}
+	if !a.online || a.send == nil {
+		return agentToolResult(map[string]any{"status": "offline", "agent": a.name,
+			"detail": a.name + " is offline; last seen " + ago(time.Since(a.lastSeen))})
+	}
+	if a.interrupt != "tmux" {
+		return agentToolResult(map[string]any{"status": "cannot_interrupt", "agent": a.name,
+			"detail": a.name + "'s session doesn't run in tmux, so it can't be interrupted from here"})
+	}
+	msg, _ := json.Marshal(map[string]any{"type": "agent_stop"})
+	select {
+	case a.send <- msg:
+	default:
+		return agentToolResult(map[string]any{"status": "error", "agent": a.name, "detail": "the link to " + a.name + " is congested"})
+	}
+	h.log.Info("Stopping an agent", "agent", a.name)
+	return agentToolResult(map[string]any{"status": "stopping", "agent": a.name})
 }
 
 // ackFromAgent hands nexus-pet's agent_ack to the waiting tell_agent.
@@ -239,9 +268,12 @@ func (v *voiceSession) callAgentTool(gc *geminiConn, id, name string, args json.
 	defer cancel()
 	t0 := time.Now()
 	var res json.RawMessage
-	if name == tellAgentToolName {
+	switch name {
+	case tellAgentToolName:
 		res = v.h.tellAgent(ctx, args)
-	} else {
+	case stopAgentToolName:
+		res = v.h.stopAgent(args)
+	default:
 		res = v.h.agentStatusTool(args)
 	}
 	v.log.Info("Agent tool", "name", name, "ms", time.Since(t0).Milliseconds(), "result", string(res))

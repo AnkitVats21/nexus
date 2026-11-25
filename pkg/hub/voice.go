@@ -478,6 +478,15 @@ func (v *voiceSession) buildSetupLocked() ([]byte, *geminiConn) {
 		decls = append(kept, bluetoothToolDeclaration())
 	}
 	if v.agentTools {
+		// The board may declare them too, from nexus-pet's MCP (standalone
+		// mode, design 5a): the hub's own take their place.
+		kept := decls[:0]
+		for _, d := range decls {
+			if dm, _ := d.(map[string]any); dm == nil || !agentVoiceToolNames[fmt.Sprint(dm["name"])] {
+				kept = append(kept, d)
+			}
+		}
+		decls = kept
 		for _, d := range agentVoiceToolDeclarations() {
 			decls = append(decls, d)
 		}

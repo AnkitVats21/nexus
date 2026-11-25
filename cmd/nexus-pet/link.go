@@ -13,6 +13,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/grandcat/zeroconf"
+
+	"nexus/pkg/pluto"
 )
 
 // The hub link: one WebSocket to nexus-hub as an edge with the agent role
@@ -23,7 +25,7 @@ import (
 const (
 	hubProto    = 2
 	edgePath    = "/hub/edge"
-	callTimeout = 2 * time.Minute // notify with wait polls the board for up to 90 s
+	callTimeout = pluto.AskWaitMax + time.Minute // ask waits for the user (notify with wait: 90 s)
 	browseFor   = 3 * time.Second
 )
 
@@ -38,7 +40,6 @@ type roomTool struct {
 type agentMessage struct {
 	ID       string `json:"id"`
 	Text     string `json:"text"`     // Gemini's version
-	Raw      string `json:"raw"`      // the user's own words, from the transcript
 	Verbatim bool   `json:"verbatim"` // dictated: pass on exactly
 }
 
@@ -60,6 +61,11 @@ type hubLink struct {
 	// onMessage gets a message from the user (agent_message) and says
 	// whether a listener took it; the hub hears that as agent_ack.
 	onMessage func(agentMessage) bool
+	// onStop interrupts the agent's turn (agent_stop); false if it can't.
+	onStop func() bool
+	// direct runs the room tools with no hub, straight to the board (nil:
+	// hub only). Set before run.
+	direct *directRoom
 
 	mu      sync.Mutex
 	conn    *websocket.Conn
@@ -182,6 +188,9 @@ func (l *hubLink) handle(ctx context.Context, conn *websocket.Conn, data []byte)
 		l.log.Info("Message from the user", "id", msg.ID, "listening", listening)
 		ack, _ := json.Marshal(map[string]any{"type": "agent_ack", "id": msg.ID, "listening": listening})
 		_ = conn.Write(ctx, websocket.MessageText, ack)
+	case "agent_stop":
+		stopped := l.onStop != nil && l.onStop()
+		l.log.Info("Stop from the user", "interrupted", stopped)
 	case "agent_result":
 		l.mu.Lock()
 		ch := l.pending[m.ID]

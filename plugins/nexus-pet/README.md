@@ -14,6 +14,9 @@ What it bundles:
 | `nexus-pet listen` | prints each voice message from the user ("tell Claude to ..."); the session watches it with the Monitor tool |
 | skill `pluto` | when and how to speak through the board, and how to listen |
 
+Codex, agy and other agents: see `docs/pluto-agents.md` (same binary,
+configured as an MCP server, with voice messages typed into their tmux pane).
+
 ## Setup
 
 1. Build and install the binary (it must be on `PATH`):

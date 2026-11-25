@@ -269,7 +269,7 @@ Hub, `welcome` (no `voice` or `music`; agents only get `room_tools`):
 | agent → hub | `agent_call` | `id`, `tool`, `args`: invoke a room tool |
 | hub → agent | `agent_result` | `id`, `result` (MCP `CallToolResult`: `content`, `isError`) |
 | agent → hub | `agent_status` | `line`, `state` (`idle`, `working`, `waiting`, `done`, `failed`); no reply |
-| hub → agent | `agent_message` | `id`, `text` (Gemini's version), `raw` (the user's words from the transcript), `verbatim`: the user talking to the agent |
+| hub → agent | `agent_message` | `id`, `text` (Gemini's version of what the user said), `verbatim`: the user talking to the agent |
 | agent → hub | `agent_ack` | `id`, `listening`: whether a listener took the `agent_message` |
 
 Draft M2 room tools:
