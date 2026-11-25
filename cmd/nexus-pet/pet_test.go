@@ -1,0 +1,177 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// fakeHub speaks the hub's side of the agent role: welcome with room tools,
+// agent_result for every agent_call, and it records what it got.
+type fakeHub struct {
+	t     *testing.T
+	tools []roomTool
+	mu    sync.Mutex
+	hello map[string]any
+	calls []map[string]any
+	stats []map[string]any
+	conns int
+}
+
+func (f *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	ctx := r.Context()
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		return
+	}
+	f.mu.Lock()
+	f.conns++
+	_ = json.Unmarshal(data, &f.hello)
+	f.mu.Unlock()
+	welcome, _ := json.Marshal(map[string]any{"type": "welcome", "hub": "nexus-hub test", "proto": 2, "room_tools": f.tools})
+	_ = conn.Write(ctx, websocket.MessageText, welcome)
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var m map[string]any
+		_ = json.Unmarshal(data, &m)
+		f.mu.Lock()
+		switch m["type"] {
+		case "agent_call":
+			f.calls = append(f.calls, m)
+		case "agent_status":
+			f.stats = append(f.stats, m)
+		}
+		f.mu.Unlock()
+		if m["type"] == "agent_call" {
+			args, _ := json.Marshal(m["args"])
+			res, _ := json.Marshal(map[string]any{"type": "agent_result", "id": m["id"],
+				"result": map[string]any{"content": []any{map[string]any{"type": "text", "text": "queued: " + string(args)}}, "isError": false}})
+			_ = conn.Write(ctx, websocket.MessageText, res)
+		}
+	}
+}
+
+func startPet(t *testing.T, f *fakeHub) (*hubLink, *mcpBridge, context.Context) {
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	link := newHubLink(linkConfig{HubURL: "ws" + strings.TrimPrefix(srv.URL, "http") + edgePath,
+		ID: "agent-test", Name: "Claude", App: "claude-code", Interrupt: "none", Token: "tok", Version: "test"}, log)
+	bridge := newMCPBridge(link, "test", log)
+	go link.run(ctx)
+	if !link.waitReady(5 * time.Second) {
+		t.Fatal("no welcome")
+	}
+	return link, bridge, ctx
+}
+
+var notifyTool = roomTool{Name: "notify", Description: "Say something on the board", Risk: "read",
+	InputSchema: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`)}
+
+func TestHelloAndTools(t *testing.T) {
+	f := &fakeHub{t: t, tools: []roomTool{notifyTool}}
+	_, bridge, ctx := startPet(t, f)
+
+	f.mu.Lock()
+	hello := f.hello
+	f.mu.Unlock()
+	if hello["kind"] != "agent" || hello["id"] != "agent-test" || hello["name"] != "Claude" || hello["token"] != "tok" {
+		t.Fatalf("hello %v", hello)
+	}
+	if role, _ := hello["roles"].(map[string]any)["agent"].(map[string]any); role["app"] != "claude-code" || role["interrupt"] != "none" {
+		t.Fatalf("agent role %v", hello["roles"])
+	}
+
+	ct, st := mcp.NewInMemoryTransports()
+	go bridge.server.Run(ctx, st)
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	list, err := cs.ListTools(ctx, nil)
+	if err != nil || len(list.Tools) != 1 || list.Tools[0].Name != "notify" {
+		t.Fatalf("tools %+v err %v", list, err)
+	}
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "notify", Arguments: map[string]any{"text": "Tests pass"}})
+	if err != nil || res.IsError {
+		t.Fatalf("call %+v err %v", res, err)
+	}
+	if got := res.Content[0].(*mcp.TextContent).Text; got != `queued: {"text":"Tests pass"}` {
+		t.Fatalf("result text %q", got)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.calls) != 1 || f.calls[0]["tool"] != "notify" {
+		t.Fatalf("calls %v", f.calls)
+	}
+}
+
+func TestToolsFollowTheHub(t *testing.T) {
+	f := &fakeHub{t: t, tools: []roomTool{notifyTool, {Name: "set_status", Risk: "read"}}}
+	_, bridge, _ := startPet(t, f)
+	bridge.setTools([]roomTool{notifyTool}) // a later welcome without set_status
+	bridge.mu.Lock()
+	defer bridge.mu.Unlock()
+	if !bridge.names["notify"] || bridge.names["set_status"] || len(bridge.names) != 1 {
+		t.Fatalf("names %v", bridge.names)
+	}
+}
+
+func TestCallWithoutHub(t *testing.T) {
+	link := newHubLink(linkConfig{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if _, err := link.call(context.Background(), "notify", nil); err != errNoHub {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestLocalSocketForHooks(t *testing.T) {
+	f := &fakeHub{t: t, tools: []roomTool{notifyTool}}
+	link, _, ctx := startPet(t, f)
+	path := filepath.Join(t.TempDir(), "agent-test.sock")
+	go serveLocal(ctx, path, link, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	var reply localReply
+	var err error
+	for i := 0; i < 50; i++ { // the listener starts in a goroutine
+		if reply, err = askLocal(path, localRequest{Op: "notify", Text: "Claude needs you", Level: "needs_answer"}); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil || !reply.OK || !strings.Contains(reply.Text, `"level":"needs_answer"`) {
+		t.Fatalf("notify reply %+v err %v", reply, err)
+	}
+	if reply, err = askLocal(path, localRequest{Op: "status", Line: "Running tests", State: "working"}); err != nil || !reply.OK {
+		t.Fatalf("status reply %+v err %v", reply, err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.stats) != 1 || f.stats[0]["line"] != "Running tests" || f.stats[0]["state"] != "working" {
+		t.Fatalf("status messages %v", f.stats)
+	}
+	if _, err := askLocal(filepath.Join(t.TempDir(), "none.sock"), localRequest{Op: "status"}); err == nil {
+		t.Fatal("expected an error with no mcp running")
+	}
+}

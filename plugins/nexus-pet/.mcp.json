@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "nexus-pet": {
+      "command": "nexus-pet",
+      "args": ["mcp"]
+    }
+  }
+}

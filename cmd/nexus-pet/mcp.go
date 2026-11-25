@@ -1,0 +1,103 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// The MCP side: every room tool the hub lists becomes an MCP tool whose
+// call goes to the hub as agent_call. The tool list follows the hub: after
+// a reconnect, tools the hub no longer lists are removed (tools/list_changed).
+
+const instructions = `nexus-pet connects this session to the Nexus board in the room (a voice speaker).
+- When you finish a task the user is waiting for, call notify with a one- or two-sentence voice summary (level "done", or "failed"). Keep the full answer here; the board only speaks the summary.
+- Use say_verbatim only for text that must be read exactly. Use announce only when something is urgent.
+- Keep set_status up to date with a short line about what you are doing.
+- Speech is for someone across the room: plain sentences, no code, paths or markdown.`
+
+type mcpBridge struct {
+	server *mcp.Server
+	link   *hubLink
+	log    *slog.Logger
+
+	mu    sync.Mutex
+	names map[string]bool
+}
+
+func newMCPBridge(link *hubLink, version string, log *slog.Logger) *mcpBridge {
+	b := &mcpBridge{link: link, log: log, names: map[string]bool{}}
+	b.server = mcp.NewServer(&mcp.Implementation{Name: "nexus-pet", Version: version},
+		&mcp.ServerOptions{Instructions: instructions})
+	link.onTools = b.setTools
+	return b
+}
+
+func (b *mcpBridge) setTools(tools []roomTool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	next := map[string]bool{}
+	for _, t := range tools {
+		if t.Name == "" {
+			continue
+		}
+		next[t.Name] = true
+		schema := t.InputSchema
+		if len(schema) == 0 || string(schema) == "null" {
+			schema = json.RawMessage(`{"type":"object"}`)
+		}
+		name := t.Name
+		b.server.AddTool(&mcp.Tool{Name: name, Description: t.Description, InputSchema: schema},
+			func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return b.call(ctx, name, req.Params.Arguments), nil
+			})
+	}
+	var stale []string
+	for n := range b.names {
+		if !next[n] {
+			stale = append(stale, n)
+		}
+	}
+	if len(stale) > 0 {
+		b.server.RemoveTools(stale...)
+	}
+	b.names = next
+}
+
+func (b *mcpBridge) call(ctx context.Context, tool string, args json.RawMessage) *mcp.CallToolResult {
+	raw, err := b.link.call(ctx, tool, args)
+	if err != nil {
+		return errorResult(err.Error())
+	}
+	var res mcp.CallToolResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		b.log.Warn("Unreadable tool result from the hub", "tool", tool, "err", err)
+		return errorResult("the hub sent an unreadable result")
+	}
+	return &res
+}
+
+func errorResult(text string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+}
+
+// resultText is the text of a CallToolResult JSON, for the hook commands.
+func resultText(raw json.RawMessage) (string, bool) {
+	var res mcp.CallToolResult
+	if json.Unmarshal(raw, &res) != nil {
+		return string(raw), false
+	}
+	text := ""
+	for _, c := range res.Content {
+		if t, ok := c.(*mcp.TextContent); ok {
+			if text != "" {
+				text += "\n"
+			}
+			text += t.Text
+		}
+	}
+	return text, !res.IsError
+}

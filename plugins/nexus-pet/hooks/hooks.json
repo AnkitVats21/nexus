@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {"hooks": [{"type": "command", "command": "nexus-pet status --state working", "timeout": 10}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "nexus-pet status --state done", "timeout": 10}]}
+    ],
+    "Notification": [
+      {"hooks": [{"type": "command", "command": "nexus-pet notify --level needs_answer 'Claude needs you at the laptop.'", "timeout": 40}]}
+    ]
+  }
+}

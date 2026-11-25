@@ -1,0 +1,7 @@
+{
+  "name": "nexus",
+  "owner": {"name": "Nexus"},
+  "plugins": [
+    {"name": "nexus-pet", "source": "./plugins/nexus-pet", "description": "Claude Code on the Nexus board's speaker (Pluto)"}
+  ]
+}
