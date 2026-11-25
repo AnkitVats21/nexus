@@ -100,6 +100,7 @@ type Hub struct {
 	mu        sync.Mutex
 	edges     map[string]*edge       // by id
 	agents    map[string]*agentEntry // by id
+	agentSeq  uint64                 // agent_message ids
 	board     *edge                  // the edge with the state role (the dashboard's)
 	lastState []byte
 	browsers  map[*browser]struct{}

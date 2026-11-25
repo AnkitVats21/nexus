@@ -34,6 +34,14 @@ type roomTool struct {
 	Risk        string          `json:"risk"`
 }
 
+// agentMessage is the user talking to the agent, through Gemini on the hub.
+type agentMessage struct {
+	ID       string `json:"id"`
+	Text     string `json:"text"`     // Gemini's version
+	Raw      string `json:"raw"`      // the user's own words, from the transcript
+	Verbatim bool   `json:"verbatim"` // dictated: pass on exactly
+}
+
 type linkConfig struct {
 	HubURL    string // ws://host:port/hub/edge; empty: find the hub over mDNS
 	ID, Name  string
@@ -49,6 +57,9 @@ type hubLink struct {
 
 	// onTools runs after each welcome with the hub's room tools.
 	onTools func([]roomTool)
+	// onMessage gets a message from the user (agent_message) and says
+	// whether a listener took it; the hub hears that as agent_ack.
+	onMessage func(agentMessage) bool
 
 	mu      sync.Mutex
 	conn    *websocket.Conn
@@ -148,11 +159,11 @@ func (l *hubLink) session(ctx context.Context, url string) error {
 		if err != nil {
 			return err
 		}
-		l.handle(data)
+		l.handle(ctx, conn, data)
 	}
 }
 
-func (l *hubLink) handle(data []byte) {
+func (l *hubLink) handle(ctx context.Context, conn *websocket.Conn, data []byte) {
 	var m struct {
 		Type   string          `json:"type"`
 		ID     string          `json:"id"`
@@ -162,6 +173,15 @@ func (l *hubLink) handle(data []byte) {
 		return
 	}
 	switch m.Type {
+	case "agent_message":
+		var msg agentMessage
+		if json.Unmarshal(data, &msg) != nil {
+			return
+		}
+		listening := l.onMessage != nil && l.onMessage(msg)
+		l.log.Info("Message from the user", "id", msg.ID, "listening", listening)
+		ack, _ := json.Marshal(map[string]any{"type": "agent_ack", "id": msg.ID, "listening": listening})
+		_ = conn.Write(ctx, websocket.MessageText, ack)
 	case "agent_result":
 		l.mu.Lock()
 		ch := l.pending[m.ID]

@@ -26,7 +26,9 @@ type fakeHub struct {
 	hello map[string]any
 	calls []map[string]any
 	stats []map[string]any
+	acks  []map[string]any
 	conns int
+	push  chan []byte // messages to send to the agent
 }
 
 func (f *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +48,13 @@ func (f *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	welcome, _ := json.Marshal(map[string]any{"type": "welcome", "hub": "nexus-hub test", "proto": 2, "room_tools": f.tools})
 	_ = conn.Write(ctx, websocket.MessageText, welcome)
+	if f.push != nil {
+		go func() {
+			for m := range f.push {
+				_ = conn.Write(ctx, websocket.MessageText, m)
+			}
+		}()
+	}
 	for {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
@@ -59,6 +68,8 @@ func (f *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.calls = append(f.calls, m)
 		case "agent_status":
 			f.stats = append(f.stats, m)
+		case "agent_ack":
+			f.acks = append(f.acks, m)
 		}
 		f.mu.Unlock()
 		if m["type"] == "agent_call" {
@@ -71,6 +82,11 @@ func (f *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func startPet(t *testing.T, f *fakeHub) (*hubLink, *mcpBridge, context.Context) {
+	link, bridge, ctx, _ := startPetListening(t, f)
+	return link, bridge, ctx
+}
+
+func startPetListening(t *testing.T, f *fakeHub) (*hubLink, *mcpBridge, context.Context, *listeners) {
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -79,11 +95,13 @@ func startPet(t *testing.T, f *fakeHub) (*hubLink, *mcpBridge, context.Context) 
 	link := newHubLink(linkConfig{HubURL: "ws" + strings.TrimPrefix(srv.URL, "http") + edgePath,
 		ID: "agent-test", Name: "Claude", App: "claude-code", Interrupt: "none", Token: "tok", Version: "test"}, log)
 	bridge := newMCPBridge(link, "test", log)
+	ls := newListeners()
+	link.onMessage = ls.deliver
 	go link.run(ctx)
 	if !link.waitReady(5 * time.Second) {
 		t.Fatal("no welcome")
 	}
-	return link, bridge, ctx
+	return link, bridge, ctx, ls
 }
 
 var notifyTool = roomTool{Name: "notify", Description: "Say something on the board", Risk: "read",
@@ -150,7 +168,7 @@ func TestLocalSocketForHooks(t *testing.T) {
 	f := &fakeHub{t: t, tools: []roomTool{notifyTool}}
 	link, _, ctx := startPet(t, f)
 	path := filepath.Join(t.TempDir(), "agent-test.sock")
-	go serveLocal(ctx, path, link, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	go serveLocal(ctx, path, link, newListeners(), slog.New(slog.NewTextHandler(io.Discard, nil))) // no listeners here
 	var reply localReply
 	var err error
 	for i := 0; i < 50; i++ { // the listener starts in a goroutine
@@ -173,5 +191,70 @@ func TestLocalSocketForHooks(t *testing.T) {
 	}
 	if _, err := askLocal(filepath.Join(t.TempDir(), "none.sock"), localRequest{Op: "status"}); err == nil {
 		t.Fatal("expected an error with no mcp running")
+	}
+}
+
+// syncBuffer collects listen's output across goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for " + what)
+}
+
+func TestMessageReachesListener(t *testing.T) {
+	f := &fakeHub{t: t, tools: []roomTool{notifyTool}, push: make(chan []byte, 4)}
+	link, _, ctx, ls := startPetListening(t, f)
+	path := filepath.Join(t.TempDir(), "agent-test.sock")
+	go serveLocal(ctx, path, link, ls, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	ackCount := func() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.acks) }
+
+	// Nobody listening yet: the hub hears listening=false.
+	f.push <- []byte(`{"type":"agent_message","id":"m1","text":"Check the build","raw":"tell claude to check the build"}`)
+	waitFor(t, "the first ack", func() bool { return ackCount() == 1 })
+
+	out := &syncBuffer{}
+	lctx, stopListen := context.WithCancel(ctx)
+	defer stopListen()
+	go listen(lctx, path, out, io.Discard)
+	waitFor(t, "the listener", func() bool { return ls.count() == 1 })
+
+	f.push <- []byte(`{"type":"agent_message","id":"m2","text":"Check why the dashboard build is slow","raw":"tell claude to check why the dashboard build is slow"}`)
+	waitFor(t, "the second ack", func() bool { return ackCount() == 2 })
+	waitFor(t, "the printed line", func() bool { return strings.Contains(out.String(), "\n") })
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.acks[0]["id"] != "m1" || f.acks[0]["listening"] != false {
+		t.Fatalf("first ack %v", f.acks[0])
+	}
+	if f.acks[1]["id"] != "m2" || f.acks[1]["listening"] != true {
+		t.Fatalf("second ack %v", f.acks[1])
+	}
+	want := `[Pluto] Message from the user, by voice through the board: Check why the dashboard build is slow (their words, as transcribed: "tell claude to check why the dashboard build is slow")` + "\n"
+	if out.String() != want {
+		t.Fatalf("listen printed %q", out.String())
 	}
 }

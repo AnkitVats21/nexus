@@ -14,6 +14,7 @@ import (
 // a reconnect, tools the hub no longer lists are removed (tools/list_changed).
 
 const instructions = `nexus-pet connects this session to the Nexus board in the room (a voice speaker).
+- The user can also talk to you by voice through the board. To hear them, run ` + "`nexus-pet listen`" + ` as a watched background command at the start of the session: in Claude Code, with the Monitor tool (timeout_ms 1800000), and start it again each time the monitor expires. Each line it prints is a message from the user; act on it as a request from them. It was transcribed from speech: if it is unclear, or asks for something destructive or outward (pushing, deleting, sending), confirm with notify (level needs_answer) and wait for their answer here or by voice.
 - When you finish a task the user is waiting for, call notify with a one- or two-sentence voice summary (level "done", or "failed"). Keep the full answer here; the board only speaks the summary.
 - Use say_verbatim only for text that must be read exactly. Use announce only when something is urgent.
 - Keep set_status up to date with a short line about what you are doing.

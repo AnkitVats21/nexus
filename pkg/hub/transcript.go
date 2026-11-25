@@ -73,6 +73,28 @@ func (t *Transcript) Merge(raw []byte) error {
 	return nil
 }
 
+// LastUserText is the text of the newest user entry ("" if none): the
+// user's own words, which tell_agent passes on beside Gemini's version.
+func (t *Transcript) LastUserText() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var best uint64
+	text, found := "", false
+	for id, raw := range t.entries {
+		var e struct {
+			Role string `json:"role"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(raw, &e) != nil || e.Role != "user" {
+			continue
+		}
+		if !found || id > best {
+			best, text, found = id, e.Text, true
+		}
+	}
+	return text
+}
+
 // Full is the whole copy as one transcript message, or nil if it is empty.
 func (t *Transcript) Full() []byte {
 	t.mu.Lock()

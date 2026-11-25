@@ -22,6 +22,8 @@ type agentEntry struct {
 	online      bool
 	line        string
 	state       string
+	stateSince  time.Time
+	acks        map[string]chan bool // tell_agent waiting for agent_ack, by message id
 	conn        *websocket.Conn
 	send        chan []byte
 	cancel      context.CancelFunc
@@ -62,7 +64,7 @@ func (h *Hub) serveAgent(conn *websocket.Conn, hello helloMsg) {
 	var oldConn *websocket.Conn
 	var oldCancel context.CancelFunc
 	if a == nil {
-		a = &agentEntry{hub: h, id: hello.ID, state: "idle"}
+		a = &agentEntry{hub: h, id: hello.ID, state: "idle", stateSince: now}
 		h.agents[hello.ID] = a
 	} else if a.online {
 		oldConn = a.conn
@@ -177,6 +179,8 @@ func (h *Hub) fromAgent(ctx context.Context, a *agentEntry, send chan<- []byte, 
 			return
 		}
 		go h.runAgentCall(ctx, a, send, call.ID, call.Tool, call.Args)
+	case "agent_ack":
+		h.ackFromAgent(a, data)
 	case "agent_status":
 		var st struct {
 			Line  string `json:"line"`
@@ -219,6 +223,9 @@ func (h *Hub) updateAgentStatus(a *agentEntry, line, state string) {
 	}
 	if state != "" {
 		if validAgentState(state) {
+			if a.state != state {
+				a.stateSince = time.Now()
+			}
 			a.state = state
 		} else {
 			h.log.Warn("Ignoring invalid agent state", "id", a.id, "state", state)

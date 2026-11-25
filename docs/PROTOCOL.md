@@ -269,12 +269,23 @@ Hub, `welcome` (no `voice` or `music`; agents only get `room_tools`):
 | agent → hub | `agent_call` | `id`, `tool`, `args`: invoke a room tool |
 | hub → agent | `agent_result` | `id`, `result` (MCP `CallToolResult`: `content`, `isError`) |
 | agent → hub | `agent_status` | `line`, `state` (`idle`, `working`, `waiting`, `done`, `failed`); no reply |
+| hub → agent | `agent_message` | `id`, `text` (Gemini's version), `raw` (the user's words from the transcript), `verbatim`: the user talking to the agent |
+| agent → hub | `agent_ack` | `id`, `listening`: whether a listener took the `agent_message` |
 
 Draft M2 room tools:
 - `notify(text, level?, verbatim?, wait?)`: `POST /api/announce` on the board (`text` ≤ 600 bytes; `level`: `info`, `done`, `needs_answer`, `failed`, `urgent`). With `wait: true`, polls `GET /api/announce/{id}` until `spoken`, `chimed`, `skipped` or `cancelled` (up to 90 s).
 - `announce(text)`: as `notify` with `level: "urgent"`.
 - `say_verbatim(text)`: as `notify` with `verbatim: true`, `level: "info"`.
 - `set_status(line, state?)`: updates the hub's in-memory agent registry.
+
+In a hub voice session (only when the hub has agent tokens), Gemini also gets:
+- `tell_agent(agent?, text, verbatim?)`: sends `agent_message` and waits up to
+  3 s for `agent_ack`. Answers `delivered`, `not_listening` (the agent's
+  session runs no `nexus-pet listen`), `no_answer`, or `offline` with when it
+  was last seen.
+- `agent_status(agent?)`: online, `state` and since when, the status line;
+  or when an offline agent was last seen.
+- With one agent known, `agent` can be left out (any name picks it).
 
 ## 8. Versions
 

@@ -1,8 +1,8 @@
 # nexus-pet plugin (Pluto M2)
 
 Claude Code on the Nexus board's speaker: Claude says on the board when it
-finishes a task, and the board says "Claude needs you" when the session waits
-for you.
+finishes a task, the board says "Claude needs you" when the session waits
+for you, and you can tell Claude something by voice (M3).
 
 What it bundles:
 
@@ -11,7 +11,8 @@ What it bundles:
 | MCP server `nexus-pet mcp` | joins nexus-hub as an agent edge and offers the hub's room tools (`notify`, `announce`, `say_verbatim`, `set_status`) |
 | `UserPromptSubmit` / `Stop` hooks | `nexus-pet status --state working` / `done` (silent: the hub's registry) |
 | `Notification` hook | `nexus-pet notify --level needs_answer "Claude needs you at the laptop."` |
-| skill `pluto` | when and how to speak through the board |
+| `nexus-pet listen` | prints each voice message from the user ("tell Claude to ..."); the session watches it with the Monitor tool |
+| skill `pluto` | when and how to speak through the board, and how to listen |
 
 ## Setup
 

@@ -83,6 +83,7 @@ type voiceSession struct {
 	boardTools    map[string]bool
 	musicTools    bool // the hub's music tools replace the edge's
 	btTool        bool // the hub's bluetooth tool (Orbit's speakers here)
+	agentTools    bool // tell_agent / agent_status (Pluto): the hub accepts agents
 	handle        string
 	handleAt      time.Time
 	forceResume   bool
@@ -327,6 +328,7 @@ func (v *voiceSession) startSession(m sessionStartMsg) {
 	if v.btTool {
 		delete(v.boardTools, bluetoothToolName)
 	}
+	v.agentTools = len(v.h.cfg.AgentTokens) > 0
 	if v.b != nil {
 		v.uplinkFormat = v.b.voiceUp
 		v.opusAllowed = (v.b.voiceUp == "opus")
@@ -474,6 +476,11 @@ func (v *voiceSession) buildSetupLocked() ([]byte, *geminiConn) {
 			}
 		}
 		decls = append(kept, bluetoothToolDeclaration())
+	}
+	if v.agentTools {
+		for _, d := range agentVoiceToolDeclarations() {
+			decls = append(decls, d)
+		}
 	}
 	if gc.search {
 		// get_weather is the fallback for models without search.
@@ -673,6 +680,11 @@ func (v *voiceSession) onGemini(gc *geminiConn, data []byte) {
 			if v.btTool && fc.Name == bluetoothToolName {
 				v.sendBoardLocked(map[string]any{"type": "reply_owed", "name": fc.Name, "kind": "bluetooth"})
 				go v.callBluetooth(gc, fc.ID, fc.Args)
+				continue
+			}
+			if v.agentTools && agentVoiceToolNames[fc.Name] {
+				v.sendBoardLocked(map[string]any{"type": "reply_owed", "name": fc.Name, "kind": "other"})
+				go v.callAgentTool(gc, fc.ID, fc.Name, fc.Args)
 				continue
 			}
 			if !v.boardTools[fc.Name] && v.h.cfg.MCP.Has(fc.Name) {

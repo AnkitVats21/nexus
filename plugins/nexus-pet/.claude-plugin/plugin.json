@@ -1,6 +1,6 @@
 {
   "name": "nexus-pet",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Connects Claude Code to the Nexus board in the room: Claude says on the speaker when it finishes or needs you (Pluto M2).",
   "author": {"name": "Nexus"}
 }

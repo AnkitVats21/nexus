@@ -6,6 +6,7 @@
 //	nexus-pet mcp                       MCP server over stdio (started by Claude Code)
 //	nexus-pet notify [--level L] TEXT   say TEXT on the board (for hooks)
 //	nexus-pet status [--state S] [LINE] tell the hub what the agent is doing (for hooks)
+//	nexus-pet listen                    print each message from the user (a session watches it)
 package main
 
 import (
@@ -38,6 +39,8 @@ func main() {
 		os.Exit(runNotify(args))
 	case "status":
 		os.Exit(runStatus(args))
+	case "listen":
+		os.Exit(runListen(args))
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -52,6 +55,7 @@ func usage() {
   nexus-pet mcp [--hub ws://host:8380/hub/edge] [--id agent-claude] [--name Claude]
   nexus-pet notify [--id ID] [--level info|done|needs_answer|failed|urgent] TEXT
   nexus-pet status [--id ID] [--state idle|working|waiting|done|failed] [LINE]
+  nexus-pet listen [--id ID]    print one line per message from the user (watch it)
 `)
 }
 
@@ -93,9 +97,11 @@ func runMCP(args []string) int {
 		Token: strings.TrimSpace(string(token)), Version: version,
 	}, log)
 	bridge := newMCPBridge(link, version, log)
+	ls := newListeners()
+	link.onMessage = ls.deliver // before the link runs
 	go link.run(ctx)
 	go func() {
-		if err := serveLocal(ctx, socketPath(*id), link, log); err != nil {
+		if err := serveLocal(ctx, socketPath(*id), link, ls, log); err != nil {
 			log.Warn("Local socket not served; hooks can't reach the hub", "err", err)
 		}
 	}()
@@ -137,6 +143,16 @@ func runStatus(args []string) int {
 	line := strings.TrimSpace(strings.Join(fs.Args(), " "))
 	reply, err := askLocal(socketPath(*id), localRequest{Op: "status", Line: line, State: *state})
 	report("status", reply, err)
+	return 0
+}
+
+func runListen(args []string) int {
+	fs := flag.NewFlagSet("listen", flag.ExitOnError)
+	id := fs.String("id", envOr("NEXUS_PET_ID", defaultID), "agent id")
+	_ = fs.Parse(args)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	listen(ctx, socketPath(*id), os.Stdout, os.Stderr)
 	return 0
 }
 
