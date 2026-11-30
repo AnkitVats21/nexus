@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -36,6 +37,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
+
+	"nexus/pkg/pluto"
 )
 
 const (
@@ -101,6 +104,7 @@ type Hub struct {
 	edges     map[string]*edge       // by id
 	agents    map[string]*agentEntry // by id
 	agentSeq  uint64                 // agent_message ids
+	line      *lineConn              // the line daemon on the user's PC, if connected
 	board     *edge                  // the edge with the state role (the dashboard's)
 	lastState []byte
 	browsers  map[*browser]struct{}
@@ -146,6 +150,7 @@ type edgeRoles struct {
 		HTTPPort int `json:"http_port"`
 	} `json:"state,omitempty"`
 	Agent *agentRole `json:"agent,omitempty"`
+	Line  bool       `json:"line,omitempty"`
 }
 
 type agentRole struct {
@@ -219,6 +224,10 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc(EdgePath, h.serveEdge)
 	mux.HandleFunc(BoardPath, h.serveEdge)
 	mux.HandleFunc("/hub/status", h.serveStatus)
+	mux.HandleFunc("GET /hub/capabilities", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		_, _ = io.WriteString(w, pluto.Capabilities())
+	})
 	if h.dir != nil {
 		mux.HandleFunc(DirectoryPath, h.dir.servePage)
 		mux.HandleFunc(AnnouncePath, h.dir.serveAnnounce)
@@ -287,6 +296,10 @@ func (h *Hub) serveEdge(w http.ResponseWriter, r *http.Request) {
 	var hello helloMsg
 	if err != nil || typ != websocket.MessageText || json.Unmarshal(data, &hello) != nil || hello.Type != "hello" || hello.ID == "" {
 		conn.Close(websocket.StatusPolicyViolation, "expected hello")
+		return
+	}
+	if hello.Kind == "line" || (hello.Roles != nil && hello.Roles.Line) {
+		h.serveLine(conn, hello)
 		return
 	}
 	if hello.Kind == "agent" || (hello.Roles != nil && hello.Roles.Agent != nil) {

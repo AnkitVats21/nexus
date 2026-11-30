@@ -131,10 +131,10 @@ func TestAgentWelcomeTools(t *testing.T) {
 		t.Fatalf("welcome: %v", welcome)
 	}
 	tools, ok := welcome["room_tools"].([]any)
-	if !ok || len(tools) != 5 {
+	if !ok || len(tools) != 7 {
 		t.Fatalf("room_tools: %v", welcome["room_tools"])
 	}
-	want := map[string]bool{"notify": false, "announce": false, "say_verbatim": false, "ask": false, "set_status": false}
+	want := map[string]bool{"notify": false, "announce": false, "say_verbatim": false, "ask": false, "set_status": false, "capabilities": false, "reply": false}
 	for _, raw := range tools {
 		tool := raw.(map[string]any)
 		name, _ := tool["name"].(string)

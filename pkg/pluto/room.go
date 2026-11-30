@@ -7,6 +7,7 @@ package pluto
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,15 @@ import (
 	"strings"
 	"time"
 )
+
+// capabilities is the plain-language page agents read to learn what the room
+// can do. It is also served by the hub at /hub/capabilities.
+//
+//go:embed capabilities.md
+var capabilities string
+
+// Capabilities returns that page.
+func Capabilities() string { return capabilities }
 
 type Risk string
 
@@ -149,6 +159,27 @@ var Tools = []Tool{
 		Run:  runAsk,
 	},
 	{
+		Name: "reply",
+		Description: "Speak to the user over the open voice line (they opened it to talk with you directly). Use it instead of notify while a line is open: " +
+			"one to three short spoken sentences, no code, paths, URLs or markdown. Returns line_closed when no line is open (then use notify).",
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {"text": {"type": "string", "description": "What to say, spoken aloud right away (max 600 bytes)."}},
+			"required": ["text"]
+		}`),
+		Risk: RiskRead,
+		Run:  runReply,
+	},
+	{
+		Name:        "capabilities",
+		Description: "Read what the Nexus room can do: who does what (the board, the hub, the voice assistant, you), the board's abilities and API, and how to do common things such as playing music. Read it when asked for something you are unsure the room supports.",
+		Schema:      json.RawMessage(`{"type": "object", "properties": {}}`),
+		Risk:        RiskRead,
+		Run: func(context.Context, Room, json.RawMessage) Result {
+			return Text(capabilities)
+		},
+	},
+	{
 		Name:        "set_status",
 		Description: "Tell the hub what you are doing, in a short line (\"running the hub tests\"). Silent: nothing is spoken.",
 		Schema: json.RawMessage(`{
@@ -186,6 +217,29 @@ func Lookup(name string) (Tool, bool) {
 		}
 	}
 	return Tool{}, false
+}
+
+// LineRoom is a Room that can speak over the voice line (the hub's, not nexus-pet standalone).
+type LineRoom interface {
+	// Say speaks text on the open line; false when no line is open.
+	Say(text string) bool
+}
+
+func runReply(_ context.Context, r Room, args json.RawMessage) Result {
+	var p struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(args, &p) != nil || strings.TrimSpace(p.Text) == "" {
+		return Error("text is required")
+	}
+	if len(p.Text) > 600 {
+		return Error("text is over 600 bytes: say less")
+	}
+	lr, ok := r.(LineRoom)
+	if !ok || !lr.Say(p.Text) {
+		return Text("line_closed: no voice line is open; use notify to speak on the board")
+	}
+	return Text("spoken")
 }
 
 func runNotify(ctx context.Context, r Room, args json.RawMessage) Result {

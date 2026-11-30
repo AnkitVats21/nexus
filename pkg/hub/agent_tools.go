@@ -34,6 +34,8 @@ func (r agentRoom) SetStatus(line, state string) error {
 	return nil
 }
 
+func (r agentRoom) Say(text string) bool { return r.a.hub.lineSay(text) }
+
 func (h *Hub) boardAPIBase() *url.URL {
 	h.mu.Lock()
 	defer h.mu.Unlock()

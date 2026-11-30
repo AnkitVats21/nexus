@@ -150,7 +150,7 @@ func TestAgentVoiceDeclarations(t *testing.T) {
 	for _, d := range agentVoiceToolDeclarations() {
 		names[d["name"].(string)] = true
 	}
-	if !names[tellAgentToolName] || !names[agentStatusToolName] || !names[stopAgentToolName] || len(names) != 3 {
+	if !names[tellAgentToolName] || !names[agentStatusToolName] || !names[stopAgentToolName] || !names[openLineToolName] || len(names) != 4 {
 		t.Fatalf("declarations %v", names)
 	}
 }

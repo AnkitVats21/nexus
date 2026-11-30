@@ -71,13 +71,15 @@ type voiceSession struct {
 	id  string
 	log *slog.Logger
 
-	mu        sync.Mutex
-	b         *edge // nil while the board is away
-	active    bool  // a board session is running
-	announced bool  // session_ready sent for this session
-	tries     int
-	gc        *geminiConn
-	parkTimer *time.Timer
+	mu            sync.Mutex
+	b             *edge // nil while the board is away
+	active        bool  // a board session is running
+	announced     bool  // session_ready sent for this session
+	tries         int
+	gc            *geminiConn
+	line          *lineConn // the line is open: the mic goes there, Gemini is closed
+	lineAfterTurn *lineConn // open_line was called: the line opens at the turn's end
+	parkTimer     *time.Timer
 
 	start         sessionStartMsg
 	boardTools    map[string]bool
@@ -287,6 +289,10 @@ func (v *voiceSession) mic(flags byte, payload []byte) {
 func (v *voiceSession) queueMicLocked(pcm []byte) {
 	v.pcmBytes += len(pcm)
 	v.micBytes = v.pcmBytes
+	if v.line != nil {
+		v.line.mic(pcm)
+		return
+	}
 	if v.gc == nil || !v.gc.ready {
 		buf := append([]byte(nil), pcm...)
 		v.pendingMic = append(v.pendingMic, buf)
@@ -303,6 +309,10 @@ func (v *voiceSession) queueMicLocked(pcm []byte) {
 func (v *voiceSession) startSession(m sessionStartMsg) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.line != nil {
+		v.sendBoardLocked(map[string]any{"type": "session_error", "reason": "the line is open"})
+		return
+	}
 	if !v.h.voiceEnabled() {
 		v.sendBoardLocked(map[string]any{"type": "session_error", "reason": "the hub has no Gemini key"})
 		return
@@ -372,6 +382,12 @@ func (v *voiceSession) startSession(m sessionStartMsg) {
 // for keepalive_s, if nothing is owed or arriving.
 func (v *voiceSession) endLocked(keep bool) {
 	wasActive := v.active
+	if lc := v.line; lc != nil {
+		v.line = nil
+		v.lineAfterTurn = nil
+		go v.h.closeLine(lc, "the board ended its session")
+	}
+	v.lineAfterTurn = nil
 	v.active = false
 	if wasActive {
 		v.log.Info("Voice session ended",
@@ -666,7 +682,9 @@ func (v *voiceSession) onGemini(gc *geminiConn, data []byte) {
 			if v.active && v.b != nil {
 				v.b.voiceQ.pushText(mustJSON(map[string]any{"type": "turn_complete"}))
 			}
-			if v.handoff {
+			if v.lineAfterTurn != nil {
+				v.enterLineLocked()
+			} else if v.handoff {
 				v.handOffLocked()
 			}
 		}

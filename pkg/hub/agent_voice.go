@@ -25,7 +25,7 @@ const (
 // agentAckTimeout bounds the wait for nexus-pet's agent_ack (a var for tests).
 var agentAckTimeout = 3 * time.Second
 
-var agentVoiceToolNames = map[string]bool{tellAgentToolName: true, agentStatusToolName: true, stopAgentToolName: true}
+var agentVoiceToolNames = map[string]bool{tellAgentToolName: true, agentStatusToolName: true, stopAgentToolName: true, openLineToolName: true}
 
 // agentVoiceToolDeclarations are pkg/pluto's agent tools in Gemini's schema.
 func agentVoiceToolDeclarations() []map[string]any {
@@ -41,6 +41,8 @@ func agentVoiceToolDeclarations() []map[string]any {
 			"parameters": map[string]any{"type": "OBJECT", "properties": map[string]any{
 				"agent": str(pluto.StatusAgentDescription),
 			}}},
+		{"name": openLineToolName, "description": openLineDesc,
+			"parameters": map[string]any{"type": "OBJECT", "properties": map[string]any{}}},
 		{"name": stopAgentToolName, "description": pluto.StopAgentDescription,
 			"parameters": map[string]any{"type": "OBJECT", "properties": map[string]any{
 				"agent": str(pluto.AgentArgDescription),
@@ -273,6 +275,8 @@ func (v *voiceSession) callAgentTool(gc *geminiConn, id, name string, args json.
 		res = v.h.tellAgent(ctx, args)
 	case stopAgentToolName:
 		res = v.h.stopAgent(args)
+	case openLineToolName:
+		res = v.openLineTool()
 	default:
 		res = v.h.agentStatusTool(args)
 	}
