@@ -14,19 +14,27 @@ nexus/
 ├── go.sum
 ├── cmd/
 │   ├── nexus-hub/              # Hub daemon: multi-device mesh coordinator & bridge
-│   ├── orbit/                  # Orbit daemon: satellite co-player with mpv/yt-dlp
+│   ├── orbit/                  # Orbit daemon: satellite player (mpv, or native WebM/Opus)
 │   ├── nexus-mcp/              # Standalone MCP server (HTTP/SSE)
+│   ├── nexus-pet/              # Coding agents' bridge to the hub's room tools (Pluto)
 │   ├── mcpcheck/               # CLI utility to verify MCP servers & list tools
 │   └── nexus-stub/             # Mock edge stub for hub testing
 ├── pkg/
 │   ├── hub/                    # Hub core: edge sessions, audio relay, browser proxy
 │   ├── coordinator/            # Orbit coordinator: state machine & reconnect logic
-│   ├── audio/                  # Audio pipeline (mpv JSON IPC)
+│   ├── audio/                  # Orbit's players (mpv, native) and volume control
 │   ├── transport/              # WebSocket client transport & pingers
 │   ├── protocol/               # Binary & JSON message protocol definitions
+│   ├── webm/                   # WebM/Opus reader (native player)
+│   ├── opus/                   # libopus decoder (needs cgo)
+│   ├── bluetooth/              # Orbit's Bluetooth handling and HTTP API
+│   ├── pluto/                  # Pluto agent bridge, shared parts
 │   ├── resolver/               # Pluggable audio URL resolver (direct vs invidious)
 │   └── tools/                  # Nexus MCP tool implementations & registry
-├── config/                     # Configuration parsers and structures
+├── config/                     # Orbit's configuration
+├── orbit/                      # Orbit rewritten in Rust (in progress)
+├── plugins/                    # Coding-agent plugins for Pluto
+├── packaging/                  # systemd units and nginx config
 ├── web/                        # NPM workspace for frontend apps and libraries
 │   ├── package.json            # Workspace root ("workspaces": ["packages/*", "apps/*"])
 │   ├── packages/
@@ -45,14 +53,15 @@ nexus/
 
 ## 2. Building Go Binaries
 
-All Go components build from the root of the repository:
+All Go components build from the root of the repository. The hub, and Orbit's
+native player, need cgo and libopus:
 
 ```bash
 # Build Hub
 go build -o bin/nexus-hub ./cmd/nexus-hub
 
-# Build Orbit Satellite (CGO disabled for portability)
-CGO_ENABLED=0 go build -o bin/orbit ./cmd/orbit
+# Build Orbit Satellite
+go build -o bin/orbit ./cmd/orbit
 
 # Build Standalone Nexus MCP Server
 go build -o bin/nexus-mcp ./cmd/nexus-mcp
@@ -61,9 +70,28 @@ go build -o bin/nexus-mcp ./cmd/nexus-mcp
 go build -o bin/mcpcheck ./cmd/mcpcheck
 ```
 
+> **Known problem:** `make build-hub-pi` and `make build-arm64` turn cgo off.
+> The hub then fails to compile, and Orbit builds without Opus decoding, so its
+> native player can't play.
+
 ### Running Tests
 ```bash
 go test -count=1 ./...
+```
+
+---
+
+## Orbit in Rust (`orbit/`)
+
+A rewrite of Orbit for how it runs on the Pi: native player, hub mode only,
+same flags. Works end to end (tried on the Pi); the Go Orbit is still the
+deployed one until the switch-over. Plan:
+[`docs/plans/orbit-rust.md`](docs/plans/orbit-rust.md).
+
+```bash
+cd orbit
+cargo test
+scripts/build-pi.sh    # the Pi's static ARM binary (needs zig)
 ```
 
 ---
@@ -86,7 +114,8 @@ npm install
 
 ### Building Applications
 - **Device App (`web/apps/device`)**:
-  The primary device control and management dashboard.
+  A copy of the device dashboard. Development happens in the separate
+  `nexus-dashboard` repository.
   ```bash
   cd web/apps/device
   npm run build
@@ -124,8 +153,9 @@ The tools package (`pkg/tools`) supports two operational modes:
 `nexus-hub` supports serving static web interfaces using the `--web` flag:
 
 ```bash
-# Today: serve the full device dashboard
-./bin/nexus-hub --web web/apps/device/dist
+# The device dashboard, from the nexus-dashboard repository
+# (built there with: npx vite build --mode device)
+./bin/nexus-hub --web ../nexus-dashboard/dist
 
 # Future: serve the multi-edge hub management dashboard
 ./bin/nexus-hub --web web/apps/hub/dist
