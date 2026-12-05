@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -31,8 +32,9 @@ const (
 )
 
 type relayRole struct {
-	Streams int `json:"streams"` // most open at once
-	Window  int `json:"window"`  // bytes in flight, each way
+	Streams int  `json:"streams"` // most open at once
+	Window  int  `json:"window"`  // bytes in flight, each way
+	Backup  bool `json:"backup"`  // used only when no other relay edge has a stream free
 }
 
 type relay struct {
@@ -46,7 +48,7 @@ type relay struct {
 type relayStream struct {
 	id     uint32
 	e      *edge
-	conn   net.Conn // the SOCKS client
+	conn   net.Conn    // the SOCKS client
 	opened chan string // "" connected, else why not; closed once
 	out    chan []byte // edge -> client, bounded by the window
 
@@ -121,32 +123,39 @@ func (r *relay) Serve(ln net.Listener) error {
 	}
 }
 
-// pickEdge is the most recently connected edge with the relay role that has
-// a stream free.
+// pickEdge is the relay edge to open a stream through: one that is not a
+// backup before one that is, then the most recently connected, as long as it
+// has a stream free.
 func (r *relay) pickEdge() *edge {
 	r.h.mu.Lock()
-	var best *edge
+	var edges []*edge
 	for _, e := range r.h.edges {
-		if e.roles.Relay != nil && (best == nil || e.since.After(best.since)) {
-			best = e
+		if e.roles.Relay != nil {
+			edges = append(edges, e)
 		}
 	}
 	r.h.mu.Unlock()
-	if best == nil {
-		return nil
-	}
+	slices.SortFunc(edges, func(a, b *edge) int {
+		if a.roles.Relay.Backup != b.roles.Relay.Backup {
+			if a.roles.Relay.Backup {
+				return 1
+			}
+			return -1
+		}
+		return b.since.Compare(a.since)
+	})
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	open := 0
+	open := map[*edge]int{}
 	for _, s := range r.streams {
-		if s.e == best {
-			open++
+		open[s.e]++
+	}
+	for _, e := range edges {
+		if open[e] < e.roles.Relay.maxStreams() {
+			return e
 		}
 	}
-	if open >= best.roles.Relay.maxStreams() {
-		return nil
-	}
-	return best
+	return nil
 }
 
 // SOCKS5 replies.

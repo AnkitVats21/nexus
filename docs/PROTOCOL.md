@@ -311,7 +311,9 @@ TLS runs end to end between the hub's client and YouTube; the edge only
 copies bytes.
 
 In the `hello`: `"relay": {"streams": 4, "window": 65536}`: the most streams
-open at once, and the window, in bytes, both ways.
+open at once, and the window, in bytes, both ways. `"backup": true` (optional)
+marks an edge the hub uses only when no other relay edge has a stream free;
+otherwise the most recently connected edge with a stream free carries it.
 
 | Message | Direction | Content |
 |---|---|---|

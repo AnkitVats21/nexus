@@ -235,3 +235,31 @@ func TestRelayCarriesAStreamBothWays(t *testing.T) {
 		t.Fatal("the stream stayed open after the edge left")
 	}
 }
+
+func TestRelayPrefersEdgesThatAreNotBackups(t *testing.T) {
+	now := time.Now()
+	relayEdge := func(id string, backup bool, ago time.Duration) *edge {
+		return &edge{id: id, since: now.Add(-ago), roles: edgeRoles{Relay: &relayRole{Streams: 1, Backup: backup}}}
+	}
+	h := &Hub{edges: map[string]*edge{}}
+	r := newRelay(h)
+	pi, oldPi, board := relayEdge("pi", false, time.Minute), relayEdge("old-pi", false, time.Hour), relayEdge("board", true, 0)
+	for _, e := range []*edge{pi, oldPi, board} {
+		h.edges[e.id] = e
+	}
+	if got := r.pickEdge(); got != pi {
+		t.Fatalf("picked %s, want pi (not a backup, the newest)", got.id)
+	}
+	r.streams[1] = &relayStream{e: pi}
+	if got := r.pickEdge(); got != oldPi {
+		t.Fatalf("pi full: picked %s, want old-pi", got.id)
+	}
+	r.streams[2] = &relayStream{e: oldPi}
+	if got := r.pickEdge(); got != board {
+		t.Fatalf("all full but the backup: picked %s, want board", got.id)
+	}
+	r.streams[3] = &relayStream{e: board}
+	if got := r.pickEdge(); got != nil {
+		t.Fatalf("all full: picked %s, want none", got.id)
+	}
+}
