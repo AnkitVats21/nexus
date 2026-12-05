@@ -14,25 +14,16 @@ nexus/
 ├── go.sum
 ├── cmd/
 │   ├── nexus-hub/              # Hub daemon: multi-device mesh coordinator & bridge
-│   ├── orbit/                  # Orbit daemon: satellite player (mpv, or native WebM/Opus)
 │   ├── nexus-mcp/              # Standalone MCP server (HTTP/SSE)
 │   ├── nexus-pet/              # Coding agents' bridge to the hub's room tools (Pluto)
 │   ├── mcpcheck/               # CLI utility to verify MCP servers & list tools
 │   └── nexus-stub/             # Mock edge stub for hub testing
 ├── pkg/
 │   ├── hub/                    # Hub core: edge sessions, audio relay, browser proxy
-│   ├── coordinator/            # Orbit coordinator: state machine & reconnect logic
-│   ├── audio/                  # Orbit's players (mpv, native) and volume control
-│   ├── transport/              # WebSocket client transport & pingers
 │   ├── protocol/               # Binary & JSON message protocol definitions
-│   ├── webm/                   # WebM/Opus reader (native player)
-│   ├── opus/                   # libopus decoder (needs cgo)
-│   ├── bluetooth/              # Orbit's Bluetooth handling and HTTP API
 │   ├── pluto/                  # Pluto agent bridge, shared parts
-│   ├── resolver/               # Pluggable audio URL resolver (direct vs invidious)
 │   └── tools/                  # Nexus MCP tool implementations & registry
-├── config/                     # Orbit's configuration
-├── orbit/                      # Orbit rewritten in Rust (in progress)
+├── orbit/                      # Orbit (Rust): the Pi's co-player and relay edge
 ├── plugins/                    # Coding-agent plugins for Pluto
 ├── packaging/                  # systemd units and nginx config
 ├── web/                        # NPM workspace for frontend apps and libraries
@@ -44,7 +35,6 @@ nexus/
 │       └── hub/                # Hub management web app (edges overview & telemetry)
 ├── docs/
 │   └── PROTOCOL.md             # Edge-to-hub WebSocket & binary protocol specification
-├── DESIGN.md                   # Orbit satellite architecture & design specification
 └── scripts/
     └── nexus-mcp/              # Deployment and utility scripts
 ```
@@ -53,15 +43,12 @@ nexus/
 
 ## 2. Building Go Binaries
 
-All Go components build from the root of the repository. The hub, and Orbit's
-native player, need cgo and libopus:
+All Go components build from the root of the repository. The hub needs cgo
+and libopus:
 
 ```bash
 # Build Hub
 go build -o bin/nexus-hub ./cmd/nexus-hub
-
-# Build Orbit Satellite
-go build -o bin/orbit ./cmd/orbit
 
 # Build Standalone Nexus MCP Server
 go build -o bin/nexus-mcp ./cmd/nexus-mcp
@@ -70,9 +57,8 @@ go build -o bin/nexus-mcp ./cmd/nexus-mcp
 go build -o bin/mcpcheck ./cmd/mcpcheck
 ```
 
-> **Known problem:** `make build-hub-pi` and `make build-arm64` turn cgo off.
-> The hub then fails to compile, and Orbit builds without Opus decoding, so its
-> native player can't play.
+> **Known problem:** `make build-hub-pi` turns cgo off, so the hub fails to
+> compile.
 
 ### Running Tests
 ```bash
@@ -83,9 +69,8 @@ go test -count=1 ./...
 
 ## Orbit in Rust (`orbit/`)
 
-A rewrite of Orbit for how it runs on the Pi: native player, hub mode only,
-same flags. Works end to end (tried on the Pi); the Go Orbit is still the
-deployed one until the switch-over. Plan:
+Orbit, the Pi's co-player and relay edge: native player, hub mode only. It
+replaced the Go Orbit (removed 2026-12-06). Plan and history:
 [`docs/plans/orbit-rust.md`](docs/plans/orbit-rust.md).
 
 ```bash

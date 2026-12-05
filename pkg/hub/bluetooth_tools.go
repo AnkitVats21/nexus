@@ -19,7 +19,7 @@ import (
 // ─────────────────────────────────────────────────────────────────────────────
 // The bluetooth voice tool: which speaker the hub's machine plays on, and
 // scan / connect / disconnect by name. It drives Orbit's Bluetooth API on
-// this machine (pkg/bluetooth, Config.BluetoothAPI). The model only sees
+// this machine (orbit/src/bluetooth_api.rs, --bluetooth-api). The model only sees
 // speaker names; the hub resolves a name to a device, so it never has to
 // read out or repeat a MAC address.
 
@@ -28,8 +28,8 @@ const bluetoothToolName = "bluetooth"
 const (
 	btScanSeconds = 10
 	btMaxFound    = 6
-	// Pairing a new speaker runs pair, trust and connect (pkg/bluetooth
-	// Pair): up to about 90 s when the speaker is slow to answer.
+	// Pairing a new speaker runs pair, trust and connect (Orbit's
+	// pair): up to about 90 s when the speaker is slow to answer.
 	btToolTimeout = 100 * time.Second
 )
 
@@ -54,7 +54,7 @@ func bluetoothToolDeclaration() map[string]any {
 	}
 }
 
-// btDevice is a device as Orbit's API reports it (pkg/bluetooth Device).
+// btDevice is a device as Orbit's API reports it (orbit/src/bluetooth_api.rs).
 type btDevice struct {
 	MAC       string `json:"mac"`
 	Name      string `json:"name"`

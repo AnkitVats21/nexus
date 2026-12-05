@@ -1,7 +1,7 @@
 # Hub: users, devices and calls
 
 Status: design, agreed in outline 2026-10-03; nothing built yet
-Builds on: `docs/PROTOCOL.md` (proto 2), `DESIGN.md`
+Builds on: `docs/PROTOCOL.md` (proto 2), the Go Orbit design (removed; git history)
 
 ## 1. Goals
 

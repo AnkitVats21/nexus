@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// fakeOrbitBT is Orbit's Bluetooth API (pkg/bluetooth API) over a device
+// fakeOrbitBT is Orbit's Bluetooth API (orbit/src/bluetooth_api.rs) over a device
 // list: actions run in the background, briefly busy, as on a real adapter.
 type fakeOrbitBT struct {
 	mu       sync.Mutex

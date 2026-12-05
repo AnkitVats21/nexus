@@ -83,7 +83,7 @@ type Config struct {
 	Tracks TrackSource
 	// Songs kept for the players (nil = none; they stream from YouTube).
 	Cache *MusicCache
-	// Orbit's Bluetooth API on this machine (cmd/orbit --bluetooth-api),
+	// Orbit's Bluetooth API on this machine (orbit --bluetooth-api),
 	// served to the dashboard at /hub/bluetooth; nil = none.
 	BluetoothAPI *url.URL
 	// Serve the directory of home hubs (directory.go): the page at
