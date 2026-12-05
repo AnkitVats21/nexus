@@ -1,7 +1,7 @@
 # Nexus hub protocol
 
 Status: proto 1 (built: link, state, voice), proto 2 (draft: roles, music)
-Last updated: 2026-10-02
+Last updated: 2026-12-06
 
 This is the contract between `nexus-hub` and the devices that connect to it.
 A new client (Android, Windows, another board) is written from this document.
@@ -33,6 +33,7 @@ messages to edges that declared it.
 | `player` | plays the music the hub tells it to, reports position and track ends | ESP board, Orbit, a phone |
 | `controller` | sends music actions (play X, next, pause, seek, queue edits) and gets the music state | board keys, Orbit media keys, a phone app |
 | `state` | pushes its own device state and serves an HTTP API that the hub proxies for the dashboard | ESP board only |
+| `relay` | lends the hub its home internet connection for YouTube lookups (section 8) | Orbit; the ESP board later |
 
 ## 3. Connection
 
@@ -287,7 +288,46 @@ In a hub voice session (only when the hub has agent tokens), Gemini also gets:
   or when an offline agent was last seen.
 - With one agent known, `agent` can be left out (any name picks it).
 
-## 8. Versions
+## 8. Relay (role `relay`, draft)
+
+A hub in a datacenter can't reach YouTube: YouTube refuses datacenter
+addresses. An edge at home with the `relay` role lends the hub its internet
+connection for that: the hub opens TCP streams through the edge, and the
+edge connects them from home. The hub offers them on a local SOCKS5 port
+(`--relay-listen`) for yt-dlp and the lookup service. Songs don't go through
+the relay; players fetch them themselves.
+
+The edge decides what it will connect to, never the hub, so a hub that is
+broken into can't reach the edge's network:
+
+- port 443 only;
+- host names under `youtube.com`, `youtube-nocookie.com`, `youtu.be`,
+  `googlevideo.com`, `ytimg.com`, `ggpht.com`, `googleapis.com`; no IP
+  addresses;
+- the edge resolves the name itself and refuses private, loopback,
+  link-local and CGNAT (100.64.0.0/10) addresses.
+
+TLS runs end to end between the hub's client and YouTube; the edge only
+copies bytes.
+
+In the `hello`: `"relay": {"streams": 4, "window": 65536}`: the most streams
+open at once, and the window, in bytes, both ways.
+
+| Message | Direction | Content |
+|---|---|---|
+| `relay_open` | hub to edge | `stream` (number, chosen by the hub), `host`, `port` |
+| `relay_opened` | edge to hub | `stream`: connected |
+| `relay_ack` | both | `stream`, `bytes`: that many bytes were passed on, so the sender may send that many more |
+| `relay_close` | both | `stream`, `reason` (optional): the stream is over, both ways |
+
+Data goes in binary frames on channel 3: byte 0 is `3`, byte 1 is `0`, then
+the stream number (4 bytes, big endian), then the bytes. Each side may have
+at most `window` bytes sent and not yet acknowledged on a stream; the
+receiver acknowledges once it has passed them on (written them to the
+socket). A frame for a stream that is closed or unknown is dropped. When the
+link drops, every stream is closed.
+
+## 9. Versions
 
 `proto` goes up when a message changes meaning. The hub accepts every
 version it knows and answers with the lowest of the two. New optional fields

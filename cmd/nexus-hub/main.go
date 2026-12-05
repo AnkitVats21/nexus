@@ -50,6 +50,7 @@ func main() {
 		"Invidious-compatible API (invidious-daemon) for music lookups, after MCP (default $NEXUS_INVIDIOUS_URL)")
 	cacheDir := flag.String("cache-dir", filepath.Join(home, ".cache", "nexus-hub", "music"), "songs kept for the players")
 	cacheMB := flag.Int("cache-max-mb", 2048, "music cache size (0 = no cache)")
+	relayListen := flag.String("relay-listen", "", "offer the relay edges' home connections as a SOCKS5 proxy here, for YouTube lookups (e.g. 127.0.0.1:1081; keep it on localhost; empty = none)")
 	btAPI := flag.String("bluetooth-api", "", "Orbit's Bluetooth API to offer the dashboard at /hub/bluetooth (e.g. http://127.0.0.1:8390; empty = none)")
 	directory := flag.Bool("directory", false,
 		"serve the directory of home hubs at "+hub.DirectoryPath+" (public server; it shows each viewer the hubs on their own network)")
@@ -208,6 +209,16 @@ func main() {
 			log.Info("mDNS: advertising _nexus-hub._tcp", "interfaces", strings.Join(names, ","))
 			defer zc.Shutdown()
 		}
+	}
+
+	if *relayListen != "" {
+		rln, err := net.Listen("tcp", *relayListen)
+		if err != nil {
+			log.Error("Relay listen failed", "addr", *relayListen, "err", err)
+			os.Exit(1)
+		}
+		log.Info("Relay: SOCKS5 for YouTube lookups", "addr", rln.Addr().String())
+		go h.ServeRelay(rln)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

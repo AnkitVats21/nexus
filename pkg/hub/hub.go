@@ -109,6 +109,8 @@ type Hub struct {
 	bt    *Bluetooth // the bluetooth voice tool; nil without BluetoothAPI
 	dir   *directory // nil without Config.Directory
 
+	relay *relay
+
 	transcript *Transcript
 	voices     map[string]*voiceSession // by board id
 }
@@ -146,6 +148,7 @@ type edgeRoles struct {
 		HTTPPort int `json:"http_port"`
 	} `json:"state,omitempty"`
 	Agent *agentRole `json:"agent,omitempty"`
+	Relay *relayRole `json:"relay,omitempty"`
 }
 
 type agentRole struct {
@@ -200,6 +203,7 @@ func New(cfg Config) *Hub {
 		transcript: NewTranscript(),
 		voices:     map[string]*voiceSession{},
 	}
+	h.relay = newRelay(h)
 	if cfg.Tracks != nil {
 		h.music = newMusic(h, cfg.Tracks)
 	}
@@ -211,6 +215,10 @@ func New(cfg Config) *Hub {
 	}
 	return h
 }
+
+// ServeRelay offers the relay edges' connections as a SOCKS5 proxy on ln
+// (docs/PROTOCOL.md section 8). Keep ln on localhost: it has no password.
+func (h *Hub) ServeRelay(ln net.Listener) error { return h.relay.Serve(ln) }
 
 // Handler serves the board endpoint, the browser socket, the API proxy and
 // the dashboard.
@@ -385,6 +393,8 @@ func (h *Hub) serveEdge(w http.ResponseWriter, r *http.Request) {
 			h.fromBoard(b, data)
 		case len(data) >= 2 && data[0] == chanMic:
 			b.voice.mic(data[1], data[2:])
+		case len(data) >= 2 && data[0] == chanRelay:
+			h.relay.data(b, data[2:])
 		}
 		if d := time.Since(t0); d > 300*time.Millisecond {
 			h.log.Warn("Board message took long to handle", "ms", d.Milliseconds(), "binary", typ == websocket.MessageBinary)
@@ -445,6 +455,10 @@ func (h *Hub) fromBoard(b *edge, data []byte) {
 		h.broadcast(data, true)
 	case "session_start", "text_turn", "tool_response", "interrupt", "session_end":
 		b.voice.fromBoard(head.Type, data)
+	case "relay_opened", "relay_ack", "relay_close":
+		if b.roles.Relay != nil {
+			h.relay.fromEdge(b, head.Type, data)
+		}
 	case "voice_activity", "music_action", "music_report", "music_event", "music_renew", "music_sync", "volume_state":
 		if h.music != nil {
 			h.music.fromEdge(b, head.Type, data)
@@ -490,6 +504,7 @@ func (h *Hub) dropBoard(b *edge, err error) {
 	b.cancel()
 	b.conn.Close(websocket.StatusGoingAway, "")
 	b.voice.detach(b)
+	h.relay.edgeLeft(b)
 	if !present {
 		return
 	}
@@ -804,6 +819,9 @@ func (r edgeRoles) String() string {
 	}
 	if r.Agent != nil {
 		names = append(names, "agent")
+	}
+	if r.Relay != nil {
+		names = append(names, "relay")
 	}
 	return strings.Join(names, ",")
 }
