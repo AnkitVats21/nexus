@@ -88,7 +88,7 @@ func (v *voiceSession) buildSetupLocked() ([]byte, *geminiConn) {
 					kept = append(kept, d)
 				}
 			}
-			decls = append(decls, bluetooth.ToolDeclaration())
+			decls = append(kept, bluetooth.ToolDeclaration())
 		}
 	}
 	if v.agentTools {
