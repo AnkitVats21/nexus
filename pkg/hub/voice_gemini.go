@@ -92,6 +92,22 @@ func (v *voiceSession) buildSetupLocked() ([]byte, *geminiConn) {
 			decls = append(decls, d)
 		}
 	}
+	if v.h.cfg.Memory != nil && v.h.cfg.MCP.Has(memoryToolName) {
+		// The hub's memory replaces the board's: only one at a time.
+		kept := decls[:0]
+		for _, d := range decls {
+			if dm, _ := d.(map[string]any); dm == nil || dm["name"] != boardMemoryTool {
+				kept = append(kept, d)
+			}
+		}
+		decls = kept
+		dropBoardMemory(setup)
+		text := memoryInstruction
+		if sum := v.h.cfg.Memory.Summary(memorySummaryBytes); sum != "" {
+			text += " What you remember so far:\n" + sum
+		}
+		addInstruction(setup, text)
+	}
 	if gc.search {
 		// get_weather is the fallback for models without search.
 		kept := decls[:0]
@@ -538,6 +554,25 @@ func declaredNames(setup map[string]any) map[string]bool {
 		}
 	}
 	return names
+}
+
+// dropBoardMemory takes the board's memory file out of its instructions.
+func dropBoardMemory(setup map[string]any) {
+	si, _ := setup["systemInstruction"].(map[string]any)
+	parts, _ := si["parts"].([]any)
+	for _, p := range parts {
+		pm, _ := p.(map[string]any)
+		text, _ := pm["text"].(string)
+		start := strings.Index(text, boardMemoryHeading)
+		if start < 0 {
+			continue
+		}
+		end := len(text)
+		if i := strings.Index(text[start:], boardAfterMemory); i >= 0 {
+			end = start + i + 2 // keep the section after it, less one blank line
+		}
+		pm["text"] = strings.TrimSpace(strings.TrimRight(text[:start], "\n") + "\n\n" + text[end:])
+	}
 }
 
 func addInstruction(setup map[string]any, text string) {

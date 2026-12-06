@@ -12,9 +12,9 @@ build-hub:
 	@mkdir -p bin
 	go build -o bin/nexus-hub ./cmd/nexus-hub
 
+# The hub needs cgo (Opus): built with zig against the Pi's libopus.
 build-hub-pi:
-	@mkdir -p bin
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o bin/nexus-hub-linux-arm64 ./cmd/nexus-hub
+	scripts/build-hub-pi.sh
 
 run-hub: build-hub
 	./bin/nexus-hub --web $(WEB)

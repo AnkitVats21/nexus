@@ -46,6 +46,8 @@ func main() {
 	mcpMaxTools := flag.Int("mcp-max-tools", toolset.DefaultMaxTools, "most MCP tools offered to Gemini")
 	localTools := flag.Bool("local-tools", true,
 		"run nexus-mcp's tools (news, weather, web search, music lookups) in this process; the MCP server serves only the tools not run here")
+	memoryFile := flag.String("memory-file", "",
+		"long-term memory for the memory voice tool, in hub mode instead of the board's own (e.g. /var/lib/nexus-hub/memory.jsonl; empty = the board's)")
 	musicAPI := flag.String("music-api", os.Getenv("NEXUS_MCP_MUSIC_API"),
 		"Invidious-compatible API for the local music tools (default $NEXUS_MCP_MUSIC_API, else --invidious-url; none: music lookups go to MCP)")
 	music := flag.Bool("music", true, "run the music (queue, lookups, outputs) for the edges")
@@ -115,6 +117,7 @@ func main() {
 		remote.Start(context.Background())
 	}
 	var local *toolset.Local
+	var memory *tools.MemoryStore
 	if *localTools {
 		// The Gemini key is read from its file at call time, like the
 		// voice sessions' key. A tool whose config is missing is not run
@@ -123,7 +126,10 @@ func main() {
 		if musicURL == "" {
 			musicURL = *invidiousURL
 		}
-		reg := tools.NewDefaultRegistry(tools.Config{GeminiKeyFile: *geminiKeyFile, MusicURL: musicURL})
+		if *memoryFile != "" {
+			memory = tools.NewMemoryStore(*memoryFile)
+		}
+		reg := tools.NewDefaultRegistry(tools.Config{GeminiKeyFile: *geminiKeyFile, MusicURL: musicURL, Memory: memory})
 		local = toolset.NewLocal(reg, log, localSkip(geminiKey != "", musicURL != "")...)
 		log.Info("Local tools", "names", toolset.JoinNames(local.Names()))
 	}
@@ -181,7 +187,7 @@ func main() {
 		}
 	}
 	h := hub.New(hub.Config{Version: version, Tokens: tokens, AgentTokens: agentTokens, WebDir: *webDir, Log: log,
-		GeminiKey: geminiKey, Uplink: *uplink, MCP: mcp, Tracks: tracks, Cache: musicCache, BluetoothAPI: bt,
+		GeminiKey: geminiKey, Uplink: *uplink, MCP: mcp, Tracks: tracks, Cache: musicCache, Memory: memory, BluetoothAPI: bt,
 		Directory: *serveDir, DirectoryAll: *directoryAll})
 	srv := &http.Server{Addr: *listen, Handler: h.Handler(), ReadHeaderTimeout: 10 * time.Second}
 

@@ -32,6 +32,9 @@ type Config struct {
 	// MusicClient serves the music API; nil = 25 s timeout (resolving a
 	// stream runs yt-dlp behind the API: 10 s measured cold).
 	MusicClient *http.Client
+	// Memory is the long-term memory for the memory tool; nil = no memory
+	// tool.
+	Memory *MemoryStore
 }
 
 // Result is a tool call's outcome, as the MCP server returns it.
@@ -128,12 +131,16 @@ func NewDefaultRegistry(cfg Config) *Registry {
 	if musicClient == nil {
 		musicClient = &http.Client{Timeout: 25 * time.Second}
 	}
-	return NewRegistry(
+	r := NewRegistry(
 		NewNewsService(cfg.HTTPClient),
 		NewWeatherService(cfg.HTTPClient),
 		NewSearchService(cfg.HTTPClient, cfg.GeminiAPIKey, cfg.GeminiKeyFile),
 		NewMusicService(musicClient, cfg.MusicURL),
 	)
+	if cfg.Memory != nil {
+		addTool(r, "memory", MemoryDescription, false, cfg.Memory.Handler())
+	}
+	return r
 }
 
 type handlerFunc[P any] func(context.Context, *mcp.CallToolRequest, *P) (*mcp.CallToolResult, any, error)

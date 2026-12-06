@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"nexus/pkg/tools"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -435,5 +437,50 @@ func TestNoEndAfterReplyForBoardTool(t *testing.T) {
 		if strings.Contains(string(data), "turn_complete") {
 			return
 		}
+	}
+}
+
+// In hub mode the hub's memory takes the board's place: no save_to_memory,
+// no board memory file in the instructions, the hub's memory instead.
+func TestVoiceMemorySetup(t *testing.T) {
+	store := tools.NewMemoryStore(filepath.Join(t.TempDir(), "memory.jsonl"))
+	if _, err := store.Do(&tools.MemoryParams{Action: "remember", Subject: "the user", Fact: "Likes lo-fi"}); err != nil {
+		t.Fatal(err)
+	}
+	reg := tools.NewDefaultRegistry(tools.Config{Memory: store})
+	local := toolset.NewLocal(reg, nil, "web_search", "music_search", "music_track")
+
+	setup := boardSetup()
+	setup["tools"] = []any{map[string]any{"functionDeclarations": []any{
+		map[string]any{"name": "set_volume"}, map[string]any{"name": "save_to_memory"}}}}
+	setup["systemInstruction"] = map[string]any{"parts": []any{map[string]any{"text": "Be brief.\n\n" +
+		boardMemoryHeading + "Old fact one\nOld fact two\n" +
+		"\n\nWhen the user wants the conversation to end, call end_session."}}}
+
+	h := New(Config{GeminiKey: "k", MCP: local, Memory: store})
+	v := h.voiceFor("x")
+	v.start = sessionStartMsg{Setup: setup}
+	data, _ := v.buildSetupLocked()
+	s := string(data)
+	for _, gone := range []string{"save_to_memory", "Old fact", "long-term memory context"} {
+		if strings.Contains(s, gone) {
+			t.Errorf("%q still in the setup", gone)
+		}
+	}
+	for _, want := range []string{`"name":"memory"`, `"name":"set_volume"`,
+		`Be brief.\n\nWhen the user wants the conversation to end, call end_session.\n\nYou have a long-term memory`,
+		`What you remember so far:\n- the user: Likes lo-fi`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("%s missing from the setup:\n%s", want, s)
+		}
+	}
+
+	// Without the hub's memory the board keeps its own.
+	h = New(Config{GeminiKey: "k"})
+	v = h.voiceFor("x")
+	v.start = sessionStartMsg{Setup: setup}
+	data, _ = v.buildSetupLocked()
+	if s := string(data); !strings.Contains(s, "save_to_memory") || !strings.Contains(s, "Old fact two") {
+		t.Fatalf("board memory dropped without the hub's: %s", s)
 	}
 }

@@ -40,6 +40,7 @@ import (
 	"nexus/pkg/hub/directory"
 	"nexus/pkg/hub/relay"
 	"nexus/pkg/hub/toolset"
+	"nexus/pkg/tools"
 
 	"github.com/coder/websocket"
 )
@@ -89,6 +90,10 @@ type Config struct {
 	Tracks TrackSource
 	// Songs kept for the players (nil = none; they stream from YouTube).
 	Cache *cache.Store
+	// The long-term memory behind the memory tool (nil = none). In hub
+	// mode it replaces the board's own (save_to_memory and the memory file
+	// it puts in the instructions); the board keeps its own for standalone.
+	Memory *tools.MemoryStore
 	// Orbit's Bluetooth API on this machine (orbit --bluetooth-api),
 	// served to the dashboard at /hub/bluetooth; nil = none.
 	BluetoothAPI *url.URL

@@ -38,6 +38,19 @@ const (
 	searchInstruction = "You have Google Search. Use it for anything current or that you are unsure of: news, " +
 		"prices, markets, sports, weather, events, recent facts. Never say you lack real-time " +
 		"data without searching first."
+
+	// The heading the board puts before its memory file in the instructions
+	// (waveshare GeminiProtocol.cpp), and the section it adds after it.
+	boardMemoryHeading = "You have access to the following long-term memory context containing facts, notes, " +
+		"or preferences about the user from previous conversations. Use it to inform your responses:\n"
+	boardAfterMemory = "\n\nWhen the user wants the conversation to end"
+	boardMemoryTool  = "save_to_memory"
+	memoryToolName   = "memory"
+	// Most of the memory put in the instructions; the rest is recalled.
+	memorySummaryBytes = 4 << 10
+	memoryInstruction  = "You have a long-term memory (the memory tool). When the user asks you to remember something, " +
+		"or you learn something lasting about them, remember it. Before answering a question that may depend on " +
+		"what you were told before, recall it."
 )
 
 // Board -> hub voice messages.
