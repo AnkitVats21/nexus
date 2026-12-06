@@ -1,6 +1,6 @@
 //! BlueZ through `bluetoothctl`: which speaker is connected (Orbit joins the
 //! hub only while one is), and scan / pair / connect / forget for the
-//! dashboard's Bluetooth card (the API in `bluetooth_api`).
+//! dashboard's Bluetooth card (the API in `local_api`).
 //!
 //! Every call is a short non-interactive run, so nothing stays registered
 //! with BlueZ when Orbit stops.

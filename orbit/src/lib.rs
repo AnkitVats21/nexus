@@ -3,13 +3,13 @@
 
 pub mod airplay;
 pub mod bluetooth;
-pub mod bluetooth_api;
 pub mod cache;
 pub mod cast;
 pub mod config;
 pub mod dial;
 pub mod hub;
 pub mod link;
+pub mod local_api;
 pub mod log;
 pub mod lounge;
 pub mod opus;

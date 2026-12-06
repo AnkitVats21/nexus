@@ -1,6 +1,6 @@
 use orbit::airplay::{self, AirPlay};
 use orbit::bluetooth::{Ctl, Device};
-use orbit::bluetooth_api::Api;
+use orbit::local_api::Api;
 use orbit::cache::Cache;
 use orbit::config::{Config, USAGE};
 use orbit::hub::{Parts, Session, Settings};
