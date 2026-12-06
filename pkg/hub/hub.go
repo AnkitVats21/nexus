@@ -35,6 +35,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"nexus/pkg/hub/directory"
 	"nexus/pkg/hub/relay"
 
 	"github.com/coder/websocket"
@@ -88,8 +89,8 @@ type Config struct {
 	// Orbit's Bluetooth API on this machine (orbit --bluetooth-api),
 	// served to the dashboard at /hub/bluetooth; nil = none.
 	BluetoothAPI *url.URL
-	// Serve the directory of home hubs (directory.go): the page at
-	// DirectoryPath and AnnouncePath. The page lists only the hubs on the
+	// Serve the directory of home hubs: the page at directory.Path and
+	// directory.AnnouncePath. The page lists only the hubs on the
 	// viewer's network, unless DirectoryAll (then put a login in front of it).
 	Directory    bool
 	DirectoryAll bool
@@ -108,8 +109,8 @@ type Hub struct {
 	browsers  map[*browser]struct{}
 
 	music *Music
-	bt    *Bluetooth // the bluetooth voice tool; nil without BluetoothAPI
-	dir   *directory // nil without Config.Directory
+	bt    *Bluetooth        // the bluetooth voice tool; nil without BluetoothAPI
+	dir   *directory.Server // nil without Config.Directory
 
 	relay *relay.Server
 
@@ -213,7 +214,7 @@ func New(cfg Config) *Hub {
 		h.bt = newBluetooth(cfg.BluetoothAPI)
 	}
 	if cfg.Directory {
-		h.dir = newDirectory(h.tokenOK, cfg.DirectoryAll)
+		h.dir = directory.New(h.tokenOK, cfg.DirectoryAll)
 	}
 	return h
 }
@@ -257,8 +258,8 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc(BoardPath, h.serveEdge)
 	mux.HandleFunc("/hub/status", h.serveStatus)
 	if h.dir != nil {
-		mux.HandleFunc(DirectoryPath, h.dir.servePage)
-		mux.HandleFunc(AnnouncePath, h.dir.serveAnnounce)
+		mux.HandleFunc(directory.Path, h.dir.ServePage)
+		mux.HandleFunc(directory.AnnouncePath, h.dir.ServeAnnounce)
 	}
 	if h.cfg.BluetoothAPI != nil {
 		// /hub/bluetooth[/...] -> <api>/bluetooth[/...]

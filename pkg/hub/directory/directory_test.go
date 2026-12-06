@@ -1,4 +1,4 @@
-package hub
+package directory
 
 import (
 	"context"
@@ -10,6 +10,16 @@ import (
 	"testing"
 	"time"
 )
+
+const testToken = "test-token"
+
+func newTestHandler(all bool) (*Server, http.Handler) {
+	d := New(func(tok string) bool { return tok == testToken }, all)
+	mux := http.NewServeMux()
+	mux.HandleFunc(Path, d.ServePage)
+	mux.HandleFunc(AnnouncePath, d.ServeAnnounce)
+	return d, mux
+}
 
 func announceReq(t *testing.T, h http.Handler, token, from, body string) int {
 	t.Helper()
@@ -24,14 +34,14 @@ func announceReq(t *testing.T, h http.Handler, token, from, body string) int {
 	return rec.Code
 }
 
-func listFrom(t *testing.T, h http.Handler, from string) []DirectoryHub {
+func listFrom(t *testing.T, h http.Handler, from string) []Hub {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, DirectoryPath+"?format=json", nil)
+	req := httptest.NewRequest(http.MethodGet, Path+"?format=json", nil)
 	req.RemoteAddr = "127.0.0.1:5555"
 	req.Header.Set("X-Real-IP", from)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	var out struct{ Hubs []DirectoryHub }
+	var out struct{ Hubs []Hub }
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("list: %v (%s)", err, rec.Body.String())
 	}
@@ -39,10 +49,9 @@ func listFrom(t *testing.T, h http.Handler, from string) []DirectoryHub {
 }
 
 func TestDirectoryAnnounceAndMatch(t *testing.T) {
-	h := New(Config{Tokens: []string{testToken}, Directory: true, DirectoryAll: true})
+	d, srv := newTestHandler(true)
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
-	h.dir.now = func() time.Time { return now }
-	srv := h.Handler()
+	d.now = func() time.Time { return now }
 
 	// Bad token, bad body: refused.
 	if c := announceReq(t, srv, "nope", "203.0.113.5", `{"name":"hp","lan_url":"http://192.168.1.5:8380/"}`); c != 401 {
@@ -83,19 +92,19 @@ func TestDirectoryAnnounceAndMatch(t *testing.T) {
 	}
 
 	// Silent for too long: offline, not here; then forgotten.
-	now = now.Add(directoryOnline + time.Second)
+	now = now.Add(onlineTTL + time.Second)
 	hubs := listFrom(t, srv, "203.0.113.5")
 	if len(hubs) != 2 || hubs[0].Online || hubs[0].Here {
 		t.Fatalf("offline: %+v", hubs)
 	}
-	now = now.Add(directoryForget)
+	now = now.Add(forgetTTL)
 	if hubs := listFrom(t, srv, "203.0.113.5"); len(hubs) != 0 {
 		t.Fatalf("forgotten: %+v", hubs)
 	}
 }
 
 func TestDirectoryShowsOnlyHereWithoutAll(t *testing.T) {
-	srv := New(Config{Tokens: []string{testToken}, Directory: true}).Handler()
+	_, srv := newTestHandler(false)
 	announceReq(t, srv, testToken, "203.0.113.5", `{"name":"hp","lan_url":"http://192.168.1.5:8380/"}`)
 	announceReq(t, srv, testToken, "198.51.100.7", `{"name":"pi","lan_url":"http://192.168.0.9:8380/"}`)
 	if hubs := listFrom(t, srv, "203.0.113.5"); len(hubs) != 1 || hubs[0].Name != "hp" || !hubs[0].Here {
@@ -103,13 +112,6 @@ func TestDirectoryShowsOnlyHereWithoutAll(t *testing.T) {
 	}
 	if hubs := listFrom(t, srv, "192.0.2.1"); len(hubs) != 0 {
 		t.Fatalf("stranger sees: %+v", hubs)
-	}
-}
-
-func TestDirectoryOffByDefault(t *testing.T) {
-	srv := New(Config{Tokens: []string{testToken}}).Handler()
-	if c := announceReq(t, srv, testToken, "203.0.113.5", `{"name":"hp","lan_url":"http://192.168.1.5:8380/"}`); c == 200 {
-		t.Fatal("announce accepted without Directory")
 	}
 }
 
@@ -127,10 +129,9 @@ func TestClientAddrTrustsOnlyLocalProxy(t *testing.T) {
 }
 
 func TestDirectoryPageEscapes(t *testing.T) {
-	h := New(Config{Tokens: []string{testToken}, Directory: true})
-	srv := h.Handler()
+	_, srv := newTestHandler(false)
 	announceReq(t, srv, testToken, "203.0.113.5", `{"name":"hp","lan_url":"http://192.168.1.5:8380/?a=<x>"}`)
-	req := httptest.NewRequest(http.MethodGet, DirectoryPath, nil)
+	req := httptest.NewRequest(http.MethodGet, Path, nil)
 	req.RemoteAddr = "127.0.0.1:1"
 	req.Header.Set("X-Real-IP", "203.0.113.5")
 	rec := httptest.NewRecorder()
@@ -142,8 +143,8 @@ func TestDirectoryPageEscapes(t *testing.T) {
 }
 
 func TestAnnouncerPosts(t *testing.T) {
-	dirHub := New(Config{Tokens: []string{testToken}, Directory: true})
-	ts := httptest.NewServer(dirHub.Handler())
+	d, srv := newTestHandler(false)
+	ts := httptest.NewServer(srv)
 	defer ts.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &Announcer{URL: ts.URL, Token: func() string { return testToken }, Name: "hp", Version: "t",
@@ -152,9 +153,9 @@ func TestAnnouncerPosts(t *testing.T) {
 	go func() { a.Run(ctx); close(done) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		dirHub.dir.mu.Lock()
-		e := dirHub.dir.hubs["hp"]
-		dirHub.dir.mu.Unlock()
+		d.mu.Lock()
+		e := d.hubs["hp"]
+		d.mu.Unlock()
 		if e != nil {
 			if e.lanURL != "http://192.168.1.5:8380/" {
 				t.Fatalf("lan url %q", e.lanURL)

@@ -1,4 +1,15 @@
-package hub
+// Package directory serves a directory of home hubs for a hub on a public
+// server (--directory). Each home hub announces itself every minute
+// (Announcer); the page at Path lists them, the ones on the viewer's network
+// first, with a link to each hub's LAN address. A hub is on the viewer's
+// network when it announced from the same public IPv4 address, or from the
+// same IPv6 /64.
+//
+// Without a login in front of it (the default), the page shows only the
+// hubs on the viewer's own network: a name and a private address, of use
+// only inside that network. all=true also lists the others; put a login
+// in front of it then. Announces need a hub token.
+package directory
 
 import (
 	"encoding/json"
@@ -13,28 +24,18 @@ import (
 	"time"
 )
 
-// The directory: a list of the hubs at home, for a hub on a public server
-// (--directory). Each home hub announces itself every minute
-// (Announcer); the page at DirectoryPath lists them, the ones on the
-// viewer's network first, with a link to each hub's LAN address. A hub is
-// on the viewer's network when it announced from the same public IPv4
-// address, or from the same IPv6 /64.
-//
-// Without a login in front of it (the default), the page shows only the
-// hubs on the viewer's own network: a name and a private address, of use
-// only inside that network. DirectoryAll also lists the others; put a login
-// in front of it then. Announces need a hub token (Config.Tokens).
-
 const (
-	DirectoryPath = "/hub/directory"
-	AnnouncePath  = "/hub/directory/announce"
+	// Path is the HTTP path for the directory page.
+	Path = "/hub/directory"
+	// AnnouncePath is the HTTP path where home hubs POST announcements.
+	AnnouncePath = "/hub/directory/announce"
 
 	// A hub not heard from for this long is shown as offline.
-	directoryOnline = 3 * time.Minute
+	onlineTTL = 3 * time.Minute
 	// ... and dropped after this.
-	directoryForget = 7 * 24 * time.Hour
+	forgetTTL = 7 * 24 * time.Hour
 	// The address a hub announced from counts for "same network" this long.
-	directoryAddrTTL = 5 * time.Minute
+	addrTTL = 5 * time.Minute
 )
 
 type announceMsg struct {
@@ -43,7 +44,7 @@ type announceMsg struct {
 	Version string `json:"version"`
 }
 
-type dirEntry struct {
+type entry struct {
 	name    string
 	lanURL  string
 	version string
@@ -54,17 +55,20 @@ type dirEntry struct {
 	v6Seen  time.Time
 }
 
-type directory struct {
+// Server tracks announced home hubs and serves the directory page and API.
+type Server struct {
 	tokenOK func(string) bool
 	all     bool // list the hubs on other networks too
 	now     func() time.Time
 
 	mu   sync.Mutex
-	hubs map[string]*dirEntry // by name
+	hubs map[string]*entry // by name
 }
 
-func newDirectory(tokenOK func(string) bool, all bool) *directory {
-	return &directory{tokenOK: tokenOK, all: all, now: time.Now, hubs: map[string]*dirEntry{}}
+// New creates a directory server. tokenOK validates bearer tokens on announce
+// requests; when all is true, hubs on other networks are included too.
+func New(tokenOK func(string) bool, all bool) *Server {
+	return &Server{tokenOK: tokenOK, all: all, now: time.Now, hubs: map[string]*entry{}}
 }
 
 // clientAddr is the address a request came from: the proxy's X-Real-IP when
@@ -113,7 +117,8 @@ func validHubName(s string) bool {
 	return true
 }
 
-func (d *directory) serveAnnounce(w http.ResponseWriter, r *http.Request) {
+// ServeAnnounce handles POST announcements from home hubs.
+func (d *Server) ServeAnnounce(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
@@ -137,7 +142,7 @@ func (d *directory) serveAnnounce(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	e := d.hubs[msg.Name]
 	if e == nil {
-		e = &dirEntry{name: msg.Name}
+		e = &entry{name: msg.Name}
 		d.hubs[msg.Name] = e
 	}
 	e.lanURL, e.version, e.seen = msg.LANURL, msg.Version, now
@@ -152,8 +157,8 @@ func (d *directory) serveAnnounce(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"ok":true}`))
 }
 
-// DirectoryHub is one row of the list.
-type DirectoryHub struct {
+// Hub is one row of the directory list.
+type Hub struct {
 	Name     string `json:"name"`
 	URL      string `json:"url"`
 	Version  string `json:"version,omitempty"`
@@ -176,23 +181,23 @@ func sameNetwork(a, b netip.Addr) bool {
 
 // list: the hubs for a viewer at `viewer`: here first, then online, then
 // by name.
-func (d *directory) list(viewer netip.Addr) []DirectoryHub {
+func (d *Server) list(viewer netip.Addr) []Hub {
 	now := d.now()
 	d.mu.Lock()
-	out := make([]DirectoryHub, 0, len(d.hubs))
+	out := make([]Hub, 0, len(d.hubs))
 	for name, e := range d.hubs {
 		age := now.Sub(e.seen)
-		if age > directoryForget {
+		if age > forgetTTL {
 			delete(d.hubs, name)
 			continue
 		}
-		online := age <= directoryOnline
-		here := online && ((now.Sub(e.v4Seen) <= directoryAddrTTL && sameNetwork(viewer, e.v4)) ||
-			(now.Sub(e.v6Seen) <= directoryAddrTTL && sameNetwork(viewer, e.v6)))
+		online := age <= onlineTTL
+		here := online && ((now.Sub(e.v4Seen) <= addrTTL && sameNetwork(viewer, e.v4)) ||
+			(now.Sub(e.v6Seen) <= addrTTL && sameNetwork(viewer, e.v6)))
 		if !here && !d.all {
 			continue
 		}
-		out = append(out, DirectoryHub{Name: e.name, URL: e.lanURL, Version: e.version, Online: online,
+		out = append(out, Hub{Name: e.name, URL: e.lanURL, Version: e.version, Online: online,
 			Here: here, LastSeen: e.seen.UTC().Format(time.RFC3339)})
 	}
 	d.mu.Unlock()
@@ -209,7 +214,8 @@ func (d *directory) list(viewer netip.Addr) []DirectoryHub {
 	return out
 }
 
-func (d *directory) servePage(w http.ResponseWriter, r *http.Request) {
+// ServePage renders the directory HTML page or returns JSON when requested.
+func (d *Server) ServePage(w http.ResponseWriter, r *http.Request) {
 	hubs := d.list(clientAddr(r))
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Query().Get("format") == "json" || strings.Contains(r.Header.Get("Accept"), "application/json") {
@@ -217,7 +223,7 @@ func (d *directory) servePage(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"hubs": hubs})
 		return
 	}
-	var here, elsewhere []DirectoryHub
+	var here, elsewhere []Hub
 	for _, h := range hubs {
 		if h.Here {
 			here = append(here, h)

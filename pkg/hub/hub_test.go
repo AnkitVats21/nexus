@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"nexus/pkg/hub/directory"
 	"nexus/pkg/hub/relay"
 
 	"github.com/coder/websocket"
@@ -454,5 +455,18 @@ func TestRelayCarriesAStreamBothWays(t *testing.T) {
 	c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := c.Read(make([]byte, 1)); err == nil {
 		t.Fatal("the stream stayed open after the edge left")
+	}
+}
+
+func TestDirectoryOffByDefault(t *testing.T) {
+	srv := New(Config{Tokens: []string{testToken}}).Handler()
+	req := httptest.NewRequest(http.MethodPost, directory.AnnouncePath, strings.NewReader(`{"name":"hp","lan_url":"http://192.168.1.5:8380/"}`))
+	req.RemoteAddr = "127.0.0.1:5555"
+	req.Header.Set("X-Real-IP", "203.0.113.5")
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code == 200 {
+		t.Fatal("announce accepted without Directory")
 	}
 }

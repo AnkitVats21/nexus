@@ -1,4 +1,4 @@
-package hub
+package directory
 
 import (
 	"bytes"
@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// Announcer tells a directory (a hub with --directory, see directory.go)
-// that this hub is online and where it is on the LAN. It announces every
-// Interval, once over IPv4 and once over IPv6, so the directory knows both
-// public addresses of this network: a viewer's browser may come over either.
+// Announcer tells a directory (a hub with --directory) that this hub is
+// online and where it is on the LAN. It announces every Interval, once over
+// IPv4 and once over IPv6, so the directory knows both public addresses of this
+// network: a viewer's browser may come over either.
 type Announcer struct {
 	URL      string        // the directory's base URL, e.g. https://hub.example.com
 	Token    func() string // a hub token the directory accepts
