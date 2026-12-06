@@ -9,6 +9,7 @@ pub mod cast;
 pub mod config;
 pub mod dial;
 pub mod hub;
+pub mod link;
 pub mod log;
 pub mod lounge;
 pub mod opus;

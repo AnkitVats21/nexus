@@ -6,7 +6,7 @@
 //! of its own: one reads from the host and sends to the hub within the hub's
 //! credit; the other writes what the hub sent and acknowledges it.
 
-use crate::hub::{self, Ended, Settings, Socket};
+use crate::link::{self, Ended, Settings, Socket};
 use crate::log;
 use serde::Deserialize;
 use serde_json::json;
@@ -432,7 +432,7 @@ impl Link {
         let thread = thread::Builder::new()
             .name("relay-hub".into())
             .spawn(move || {
-                hub::stay_joined("relay", &settings.url, &flag, |socket| session(socket, &settings, policy, &flag));
+                link::stay_joined("relay", &settings.url, &flag, |socket| session(socket, &settings, policy, &flag));
             })
             .expect("spawn the relay thread");
         Link { stop, thread: Some(thread) }
@@ -458,12 +458,12 @@ struct Reply {
 
 fn session(mut socket: Socket, settings: &Settings, policy: Policy, stop: &AtomicBool) -> Ended {
     let hello = json!({
-        "type": "hello", "proto": hub::PROTO, "id": settings.id, "name": settings.name,
+        "type": "hello", "proto": link::PROTO, "id": settings.id, "name": settings.name,
         "kind": "orbit", "fw": concat!("orbit-rs ", env!("CARGO_PKG_VERSION")),
         "token": settings.token,
         "roles": {"relay": Relay::role()},
     });
-    if let Err(err) = hub::send(&mut socket, hello) {
+    if let Err(err) = link::send(&mut socket, hello) {
         return Ended::Dropped(err.to_string());
     }
     let mut relay = Relay::new(policy);
@@ -476,7 +476,7 @@ fn session(mut socket: Socket, settings: &Settings, policy: Policy, stop: &Atomi
         }
         if relay.busy() != busy {
             busy = !busy;
-            let tick = if busy { BUSY_TICK } else { hub::TICK };
+            let tick = if busy { BUSY_TICK } else { link::TICK };
             if let Err(err) = socket.get_ref().set_read_timeout(Some(tick)) {
                 return Ended::Dropped(err.to_string());
             }
@@ -497,20 +497,20 @@ fn session(mut socket: Socket, settings: &Settings, policy: Policy, stop: &Atomi
                     _ => {}
                 }
             }
-            Err(tungstenite::Error::Io(err)) if hub::timed_out(&err) => {}
+            Err(tungstenite::Error::Io(err)) if link::timed_out(&err) => {}
             Err(err) => return Ended::Dropped(err.to_string()),
         }
         if let Err(err) = relay.pump(&mut |m| socket.send(m)) {
             return Ended::Dropped(err.to_string());
         }
-        if pinged.elapsed() >= hub::PING_EVERY {
+        if pinged.elapsed() >= link::PING_EVERY {
             pinged = Instant::now();
             if let Err(err) = socket.send(Message::Ping(Default::default())) {
                 return Ended::Dropped(err.to_string());
             }
         }
-        if heard.elapsed() >= hub::SILENCE {
-            return Ended::Dropped(format!("nothing from the hub for {} s", hub::SILENCE.as_secs()));
+        if heard.elapsed() >= link::SILENCE {
+            return Ended::Dropped(format!("nothing from the hub for {} s", link::SILENCE.as_secs()));
         }
     }
 }
