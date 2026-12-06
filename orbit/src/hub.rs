@@ -15,7 +15,7 @@ use crate::log;
 use crate::player::{self, Event, Player, Source};
 use crate::volume::Volume;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
@@ -137,7 +137,7 @@ enum FromHub {
     MusicVolume {
         volume: i64,
     },
-    MusicState,
+    MusicState(Value),
     #[serde(other)]
     Other,
 }
@@ -331,8 +331,8 @@ impl Link {
                 }
                 self.report_volume(socket, true)?;
             }
-            FromHub::MusicState => {
-                if let (Some(cast), Ok(state)) = (&self.parts.cast, serde_json::from_str(text)) {
+            FromHub::MusicState(state) => {
+                if let Some(cast) = &self.parts.cast {
                     cast.from_hub(&state);
                 }
             }
@@ -523,6 +523,11 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(play, FromHub::MusicPlay { seq: 7, position_ms: 5, paused: false, .. }));
+        let state: FromHub = serde_json::from_str(
+            r#"{"type":"music_state","output":"pi","state":"playing","position_ms":100,"track":{"id":"abc","duration":3}}"#,
+        )
+        .unwrap();
+        assert!(matches!(state, FromHub::MusicState(ref v) if v["output"] == "pi" && v["track"]["id"] == "abc"));
         let other: FromHub = serde_json::from_str(r#"{"type":"music_queue","tracks":[]}"#).unwrap();
         assert!(matches!(other, FromHub::Other));
     }

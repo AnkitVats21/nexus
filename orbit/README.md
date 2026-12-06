@@ -27,9 +27,13 @@ Rust target `aarch64-unknown-linux-musl`, and builds one static binary at
 | `opus` | libopus decoder (three functions, declared by hand) |
 | `output` | `aplay` as the audio output |
 | `player` | HTTP(S) with Range, seek, pause, reconnect; one thread per run |
-| `hub` | The hub link (ws:// or wss://): `music_*` messages, reports, volume |
+| `link` | Shared WebSocket/TLS hub connection and reconnect loop |
+| `hub` | The hub player role: `music_*` messages, reports, volume, AirPlay/Cast coordination |
 | `cache` | Songs kept by track id; one plays from the file, others are saved as they play |
-| `relay` | The relay role: TCP streams for the hub, YouTube on port 443 only, public addresses only |
+| `relay`, `relay_policy` | The relay role: TCP streams for the hub, YouTube on port 443 only, public addresses only |
 | `volume` | The speaker's level through `amixer -D bluealsa`, remembered per speaker |
-| `bluetooth`, `bluetooth_api` | `bluetoothctl`, the speaker watch, the pairing API |
-| `config` | Flags and environment, as the Go Orbit's |
+| `bluetooth`, `local_api` | `bluetoothctl`, the speaker watch, and the local HTTP API (Bluetooth + AirPlay hooks) |
+| `airplay` | Speaker sharing with `shairport-sync` over D-Bus |
+| `dial`, `lounge`, `cast` | YouTube Cast receiver: SSDP/DIAL discovery, Lounge long-poll, and hub bridge |
+| `config` | Flags, environment, and XDG cache/state directories, as the Go Orbit's |
+| `process`, `log` | Timed subprocess runner and leveled stderr logger |
