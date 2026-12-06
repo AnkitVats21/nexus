@@ -35,6 +35,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"nexus/pkg/hub/relay"
+
 	"github.com/coder/websocket"
 )
 
@@ -109,7 +111,7 @@ type Hub struct {
 	bt    *Bluetooth // the bluetooth voice tool; nil without BluetoothAPI
 	dir   *directory // nil without Config.Directory
 
-	relay *relay
+	relay *relay.Server
 
 	transcript *Transcript
 	voices     map[string]*voiceSession // by board id
@@ -147,8 +149,8 @@ type edgeRoles struct {
 	State      *struct {
 		HTTPPort int `json:"http_port"`
 	} `json:"state,omitempty"`
-	Agent *agentRole `json:"agent,omitempty"`
-	Relay *relayRole `json:"relay,omitempty"`
+	Agent *agentRole  `json:"agent,omitempty"`
+	Relay *relay.Role `json:"relay,omitempty"`
 }
 
 type agentRole struct {
@@ -203,7 +205,7 @@ func New(cfg Config) *Hub {
 		transcript: NewTranscript(),
 		voices:     map[string]*voiceSession{},
 	}
-	h.relay = newRelay(h)
+	h.relay = relay.New(h.log, h.relayEdges)
 	if cfg.Tracks != nil {
 		h.music = newMusic(h, cfg.Tracks)
 	}
@@ -219,6 +221,33 @@ func New(cfg Config) *Hub {
 // ServeRelay offers the relay edges' connections as a SOCKS5 proxy on ln
 // (docs/PROTOCOL.md section 8). Keep ln on localhost: it has no password.
 func (h *Hub) ServeRelay(ln net.Listener) error { return h.relay.Serve(ln) }
+
+func (h *Hub) relayEdges() []relay.Edge {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var edges []relay.Edge
+	for _, e := range h.edges {
+		if e.roles.Relay != nil {
+			edges = append(edges, e)
+		}
+	}
+	return edges
+}
+
+func (e *edge) ID() string        { return e.id }
+func (e *edge) Role() *relay.Role { return e.roles.Relay }
+func (e *edge) Since() time.Time  { return e.since }
+func (e *edge) Send(data []byte) bool {
+	select {
+	case e.send <- data:
+		return true
+	default:
+		return false
+	}
+}
+func (e *edge) WriteBinary(ctx context.Context, data []byte) error {
+	return e.conn.Write(ctx, websocket.MessageBinary, data)
+}
 
 // Handler serves the board endpoint, the browser socket, the API proxy and
 // the dashboard.
@@ -393,8 +422,8 @@ func (h *Hub) serveEdge(w http.ResponseWriter, r *http.Request) {
 			h.fromBoard(b, data)
 		case len(data) >= 2 && data[0] == chanMic:
 			b.voice.mic(data[1], data[2:])
-		case len(data) >= 2 && data[0] == chanRelay:
-			h.relay.data(b, data[2:])
+		case len(data) >= 2 && data[0] == relay.Chan:
+			h.relay.Data(b, data[2:])
 		}
 		if d := time.Since(t0); d > 300*time.Millisecond {
 			h.log.Warn("Board message took long to handle", "ms", d.Milliseconds(), "binary", typ == websocket.MessageBinary)
@@ -457,7 +486,7 @@ func (h *Hub) fromBoard(b *edge, data []byte) {
 		b.voice.fromBoard(head.Type, data)
 	case "relay_opened", "relay_ack", "relay_close":
 		if b.roles.Relay != nil {
-			h.relay.fromEdge(b, head.Type, data)
+			h.relay.FromEdge(b, head.Type, data)
 		}
 	case "voice_activity", "music_action", "music_report", "music_event", "music_renew", "music_sync", "volume_state":
 		if h.music != nil {
@@ -504,7 +533,7 @@ func (h *Hub) dropBoard(b *edge, err error) {
 	b.cancel()
 	b.conn.Close(websocket.StatusGoingAway, "")
 	b.voice.detach(b)
-	h.relay.edgeLeft(b)
+	h.relay.EdgeLeft(b)
 	if !present {
 		return
 	}
