@@ -5,7 +5,8 @@ merged; memory built natively instead (`pkg/tools/memory.go`, the
 `memory` tool, server-memory's file format) and running in the hub on the
 Pi with `--memory-file`. Everything runs on the Pi for now; Lightsail later.
 Brave search and Home Assistant (`ha-mcp`) are deferred: not configured
-anywhere. Steps 1-2 (grouped tools): in progress.
+anywhere. Step 2 (grouped tools) built behind `--grouped-tools`; voice
+test on the Pi next. Step 6b (conversation recaps) planned.
 
 ## Goal
 1. Gemini can use what today only the HTTP APIs offer (reminders, recordings,
@@ -154,6 +155,32 @@ text when it's saved, in the same voice as the assistant. That avoids the
 "wrong tense" problem of recording Live's reply and the silent capture turn
 in the brainstorm. The hub keeps the clips and sends them to the board to
 play; check what the board needs (format, a play path that ducks music).
+
+### 6b. Conversation recaps and memory after the session
+Today the transcription Gemini sends goes to the board (the dashboard shows
+it) and is dropped; continuity is only Gemini's resumption handle (the
+board's `resume_min`, at most about 2 h) plus the memory summary, and the
+memory only grows when the model calls the `memory` tool mid-conversation.
+
+- **Transcript:** the hub keeps each session's lines (user, model, tool
+  calls and short results) and writes them to `/data` when the session ends
+  (`/var/lib/nexus-hub/transcripts/`, a few days kept, a size cap, a setting
+  to turn it off). The hub asks for input/output transcription in the setup
+  itself, and forwards the text to the board only when the board asked.
+- **Summary, after the session:** once the session is idle, one Gemini text
+  call (Flash, not Live) gets the transcript and the current memory and
+  returns a two- or three-line recap and memory changes (remember / forget),
+  applied through `MemoryStore`. Only facts the user stated clearly; a
+  misheard name is not a fact. No added latency: nothing runs while talking.
+- **Next session:** the setup gets the memory summary and the last few
+  recaps ("Earlier today: ..."), so a conversation can pick up after the
+  resumption handle has expired.
+- **Live prompt:** the `memory` tool stays for "remember this"; the
+  instruction to remember things on its own goes, the summariser does that.
+- Also: `contextWindowCompression` (sliding window) in the setup, so a long
+  single session isn't cut off by Gemini's session limit.
+
+Open: how many recaps go in the setup, and how long transcripts are kept.
 
 ### 7. Later
 - `if`/`else` over hub state (`music.state`, `music.output`, time) and step
