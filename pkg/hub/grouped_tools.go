@@ -22,6 +22,22 @@ type toolAvail struct {
 	boardTools map[string]bool
 }
 
+func (v *voiceSession) toolAvailLocked() toolAvail {
+	return toolAvail{
+		musicTools: v.musicTools,
+		btTool:     v.btTool,
+		boardTools: v.boardTools,
+	}
+}
+
+func groupedDeclsToAny(decls []map[string]any) []any {
+	out := make([]any, len(decls))
+	for i, d := range decls {
+		out[i] = d
+	}
+	return out
+}
+
 type groupedActionDef struct {
 	action    string
 	realTool  string

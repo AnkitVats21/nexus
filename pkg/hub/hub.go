@@ -102,6 +102,8 @@ type Config struct {
 	// viewer's network, unless DirectoryAll (then put a login in front of it).
 	Directory    bool
 	DirectoryAll bool
+	// Offer grouped music/device/schedule tools in hub mode instead of the separate ones.
+	GroupedTools bool
 }
 
 type Hub struct {

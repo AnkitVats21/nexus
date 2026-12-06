@@ -66,14 +66,15 @@ type sessionStartMsg struct {
 }
 
 type geminiConn struct {
-	ws        *websocket.Conn
-	cancel    context.CancelFunc
-	ready     bool
-	resuming  bool
-	search    bool
-	model     string
-	replaced  bool // closed on purpose (handoff, new session): not an error
-	connected time.Time
+	ws           *websocket.Conn
+	cancel       context.CancelFunc
+	ready        bool
+	resuming     bool
+	search       bool
+	model        string
+	replaced     bool // closed on purpose (handoff, new session): not an error
+	connected    time.Time
+	groupedNames map[string]string // call id -> grouped tool name for functionResponse
 }
 
 // voiceSession is the voice state of one board. It outlives the board's

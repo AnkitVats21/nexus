@@ -50,33 +50,46 @@ func (v *voiceSession) buildSetupLocked() ([]byte, *geminiConn) {
 		tools = append([]any{first}, tools...)
 	}
 	decls, _ := first["functionDeclarations"].([]any)
-	if v.musicTools {
+	if v.h.cfg.GroupedTools {
+		groupedDecls, covered := groupedToolDeclarations(v.toolAvailLocked())
 		kept := decls[:0]
 		for _, d := range decls {
-			if dm, _ := d.(map[string]any); dm == nil || !musicToolNames[fmt.Sprint(dm["name"])] {
+			dm, _ := d.(map[string]any)
+			name := fmt.Sprint(dm["name"])
+			if dm == nil || (!covered[name] && !isGroupedTool(name)) {
 				kept = append(kept, d)
 			}
 		}
-		decls = kept
-		for _, d := range musicToolDeclarations() {
-			decls = append(decls, d)
-		}
-		kept = decls[:0]
-		for _, d := range decls {
-			if dm, _ := d.(map[string]any); dm == nil || dm["name"] != volumeToolName {
-				kept = append(kept, d)
+		decls = append(kept, groupedDeclsToAny(groupedDecls)...)
+	} else {
+		if v.musicTools {
+			kept := decls[:0]
+			for _, d := range decls {
+				if dm, _ := d.(map[string]any); dm == nil || !musicToolNames[fmt.Sprint(dm["name"])] {
+					kept = append(kept, d)
+				}
 			}
-		}
-		decls = append(kept, volumeToolDeclaration())
-	}
-	if v.btTool {
-		kept := decls[:0]
-		for _, d := range decls {
-			if dm, _ := d.(map[string]any); dm == nil || dm["name"] != bluetooth.ToolName {
-				kept = append(kept, d)
+			decls = kept
+			for _, d := range musicToolDeclarations() {
+				decls = append(decls, d)
 			}
+			kept = decls[:0]
+			for _, d := range decls {
+				if dm, _ := d.(map[string]any); dm == nil || dm["name"] != volumeToolName {
+					kept = append(kept, d)
+				}
+			}
+			decls = append(kept, volumeToolDeclaration())
 		}
-		decls = append(kept, bluetooth.ToolDeclaration())
+		if v.btTool {
+			kept := decls[:0]
+			for _, d := range decls {
+				if dm, _ := d.(map[string]any); dm == nil || dm["name"] != bluetooth.ToolName {
+					kept = append(kept, d)
+				}
+			}
+			decls = append(decls, bluetooth.ToolDeclaration())
+		}
 	}
 	if v.agentTools {
 		// The board may declare them too, from nexus-pet's MCP (standalone
@@ -294,6 +307,19 @@ func (v *voiceSession) onGemini(gc *geminiConn, data []byte) {
 			if fc.ID == "" {
 				continue
 			}
+			if v.h.cfg.GroupedTools && isGroupedTool(fc.Name) {
+				if gc.groupedNames == nil {
+					gc.groupedNames = map[string]string{}
+				}
+				gc.groupedNames[fc.ID] = fc.Name
+				dec, errMsg := decodeGroupedCall(fc.Name, fc.Args, v.toolAvailLocked())
+				if errMsg != "" {
+					go v.sendToolResponse(gc, fc.ID, toolError(errMsg))
+					continue
+				}
+				fc.Name = dec.Tool
+				fc.Args = dec.Args
+			}
 			if v.musicTools && musicToolNames[fc.Name] {
 				v.sendBoardLocked(map[string]any{"type": "reply_owed", "name": fc.Name, "kind": "music"})
 				go v.callMusic(gc, fc.ID, fc.Name, fc.Args)
@@ -444,8 +470,12 @@ func (v *voiceSession) sendToolResponse(gc *geminiConn, id string, result json.R
 		v.log.Warn("Tool response for a closed connection", "id", id)
 		return
 	}
-	v.writeGeminiLocked(map[string]any{"toolResponse": map[string]any{"functionResponses": []any{
-		map[string]any{"id": id, "response": map[string]any{"output": result}}}}})
+	fr := map[string]any{"id": id, "response": map[string]any{"output": result}}
+	if name := gc.groupedNames[id]; name != "" {
+		fr["name"] = name
+		delete(gc.groupedNames, id)
+	}
+	v.writeGeminiLocked(map[string]any{"toolResponse": map[string]any{"functionResponses": []any{fr}}})
 }
 
 func (v *voiceSession) callMCP(gc *geminiConn, id, name string, args json.RawMessage) {

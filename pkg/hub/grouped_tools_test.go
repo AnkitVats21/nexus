@@ -1,10 +1,20 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 )
 
 func fullBoardToolSet() map[string]bool {
@@ -348,5 +358,255 @@ func TestDecodeGroupedCall_UnavailableAction(t *testing.T) {
 	_, errMsg := decodeGroupedCall("device", json.RawMessage(`{"action":"bluetooth_status"}`), avail)
 	if !strings.Contains(errMsg, "not available") {
 		t.Fatalf("errMsg = %q, want 'not available'", errMsg)
+	}
+}
+
+func loadWaveshareBoardSetup(t *testing.T) map[string]any {
+	t.Helper()
+	p := filepath.Join("..", "..", "..", "..", "waveshare", "components", "tool_registry", "schema", "gemini_skills_schema.json")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		// Fallback to minimal declarations if waveshare sibling repo is unavailable.
+		var decls []any
+		for _, name := range []string{
+			"play", "playback", "volume", "music_settings", "music_output", "notes",
+			"set_led_strip", "ringing_alarm", "set_alarm", "set_timer", "schedule",
+			"list_schedule", "cancel_scheduled", "acknowledge_reminders", "save_to_memory",
+			"get_weather", "switch_profile", "music_status", "device_info", "end_session", "answer_agent",
+		} {
+			decls = append(decls, map[string]any{"name": name, "parameters": map[string]any{"type": "OBJECT", "properties": map[string]any{}}})
+		}
+		return map[string]any{
+			"model": "models/gemini-test-live",
+			"tools": []any{map[string]any{"functionDeclarations": decls}},
+		}
+	}
+	var decls []any
+	if err := json.Unmarshal(raw, &decls); err != nil {
+		t.Fatalf("unmarshal waveshare schema: %v", err)
+	}
+	return map[string]any{
+		"model": "models/gemini-test-live",
+		"tools": []any{map[string]any{"functionDeclarations": decls}},
+	}
+}
+
+func declNamesAndBytes(t *testing.T, setupBytes []byte) ([]string, int) {
+	t.Helper()
+	var msg struct {
+		Setup struct {
+			Tools []struct {
+				FunctionDeclarations []map[string]any `json:"functionDeclarations"`
+			} `json:"tools"`
+		} `json:"setup"`
+	}
+	if err := json.Unmarshal(setupBytes, &msg); err != nil {
+		t.Fatalf("unmarshal setup: %v", err)
+	}
+	var names []string
+	var declBytes int
+	for _, tItem := range msg.Setup.Tools {
+		if len(tItem.FunctionDeclarations) > 0 {
+			b, _ := json.Marshal(tItem.FunctionDeclarations)
+			declBytes += len(b)
+		}
+		for _, d := range tItem.FunctionDeclarations {
+			names = append(names, d["name"].(string))
+		}
+	}
+	return names, declBytes
+}
+
+func TestBuildSetup_GroupedTools(t *testing.T) {
+	boardSetup := loadWaveshareBoardSetup(t)
+	btURL, _ := url.Parse("http://127.0.0.1:8390")
+
+	build := func(grouped bool) ([]string, int, int) {
+		h := New(Config{
+			GeminiKey:    "k",
+			BluetoothAPI: btURL,
+			GroupedTools: grouped,
+		})
+		v := h.voiceFor("board-1")
+		v.start = sessionStartMsg{Setup: boardSetup}
+		v.musicTools = true
+		v.btTool = true
+		v.boardTools = declaredNames(boardSetup)
+		for n := range musicToolNames {
+			delete(v.boardTools, n)
+		}
+		delete(v.boardTools, "bluetooth")
+
+		data, _ := v.buildSetupLocked()
+		names, declBytes := declNamesAndBytes(t, data)
+		return names, declBytes, len(data)
+	}
+
+	offNames, offDeclBytes, offSetupBytes := build(false)
+	onNames, onDeclBytes, onSetupBytes := build(true)
+
+	t.Logf("GroupedTools=false: %d tools, %d decl bytes, %d setup bytes", len(offNames), offDeclBytes, offSetupBytes)
+	t.Logf("GroupedTools=true:  %d tools, %d decl bytes, %d setup bytes", len(onNames), onDeclBytes, onSetupBytes)
+
+	if len(onNames) >= len(offNames) {
+		t.Fatalf("expected fewer tools with GroupedTools=true: got %d vs %d", len(onNames), len(offNames))
+	}
+
+	onSet := map[string]bool{}
+	for _, n := range onNames {
+		onSet[n] = true
+	}
+	for _, g := range []string{"music", "device", "schedule"} {
+		if !onSet[g] {
+			t.Errorf("expected grouped tool %q in setup", g)
+		}
+	}
+	for _, replaced := range []string{
+		"play", "playback", "music_output", "music_status", "music_settings",
+		"volume", "set_led_strip", "device_info", "bluetooth",
+		"set_alarm", "set_timer", "list_schedule", "cancel_scheduled", "ringing_alarm", "acknowledge_reminders",
+	} {
+		if onSet[replaced] {
+			t.Errorf("separate tool %q should not be in grouped setup", replaced)
+		}
+	}
+	for _, kept := range []string{"notes", "get_weather", "switch_profile", "end_session", "answer_agent"} {
+		if !onSet[kept] {
+			t.Errorf("ungrouped tool %q should still be in grouped setup", kept)
+		}
+	}
+
+	offSet := map[string]bool{}
+	for _, n := range offNames {
+		offSet[n] = true
+	}
+	for _, g := range []string{"music", "device"} {
+		if offSet[g] {
+			t.Errorf("grouped tool %q should not appear when GroupedTools=false", g)
+		}
+	}
+}
+
+func TestVoiceGroupedBoardToolEndToEnd(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var mu sync.Mutex
+	var toolResps []map[string]any
+	done := make(chan struct{}, 2)
+
+	srvG := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		send := func(v any) { _ = conn.Write(r.Context(), websocket.MessageBinary, mustJSON(v)) }
+		for {
+			_, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var m map[string]any
+			json.Unmarshal(data, &m)
+			switch {
+			case m["setup"] != nil:
+				send(map[string]any{"setupComplete": map[string]any{}})
+			case m["toolResponse"] != nil:
+				tr := m["toolResponse"].(map[string]any)
+				fr := tr["functionResponses"].([]any)[0].(map[string]any)
+				mu.Lock()
+				toolResps = append(toolResps, fr)
+				mu.Unlock()
+				done <- struct{}{}
+				send(map[string]any{"serverContent": map[string]any{"turnComplete": true}})
+			default:
+				ri, _ := m["realtimeInput"].(map[string]any)
+				switch ri["text"] {
+				case "alarm":
+					send(map[string]any{"toolCall": map[string]any{"functionCalls": []any{
+						map[string]any{
+							"id":   "g1",
+							"name": "schedule",
+							"args": map[string]any{"action": "alarm", "hour": 7, "minute": 30, "days": "weekdays"},
+						},
+					}}})
+				case "bad_led":
+					send(map[string]any{"toolCall": map[string]any{"functionCalls": []any{
+						map[string]any{
+							"id":   "g2",
+							"name": "device",
+							"args": map[string]any{"action": "led", "r": 255},
+						},
+					}}})
+				}
+			}
+		}
+	}))
+	t.Cleanup(srvG.Close)
+
+	h := New(Config{
+		Version:      "test",
+		Tokens:       []string{testToken},
+		GeminiKey:    "gemini-key",
+		GeminiURL:    "ws" + strings.TrimPrefix(srvG.URL, "http"),
+		VoiceLead:    50 * time.Millisecond,
+		GroupedTools: true,
+	})
+	srv := httptest.NewServer(h.Handler())
+	t.Cleanup(srv.Close)
+
+	conn, _ := connectBoard(t, ctx, srv.URL, nil, testToken)
+	br := &boardReader{t: t, conn: conn}
+
+	setup := map[string]any{
+		"model": "models/gemini-test-live",
+		"tools": []any{map[string]any{"functionDeclarations": []any{
+			map[string]any{"name": "set_alarm"},
+			map[string]any{"name": "set_led_strip"},
+			map[string]any{"name": "device_info"},
+			map[string]any{"name": "notes"},
+		}}},
+	}
+	write(t, ctx, conn, map[string]any{"type": "session_start", "setup": setup})
+	br.next(ctx, "session_ready")
+
+	// 1. Valid grouped board tool call -> board gets real name & args, Gemini gets grouped response name.
+	write(t, ctx, conn, map[string]any{"type": "text_turn", "text": "alarm"})
+	call := br.next(ctx, "tool_call")
+	if call["id"] != "g1" || call["name"] != "set_alarm" {
+		t.Fatalf("board tool_call = %v, want id=g1 name=set_alarm", call)
+	}
+	args, _ := call["args"].(map[string]any)
+	if args["hour"] != float64(7) || args["minute"] != float64(30) || args["days"] != "weekdays" || args["action"] != nil {
+		t.Fatalf("board tool_call args = %v", args)
+	}
+	write(t, ctx, conn, map[string]any{"type": "tool_response", "id": "g1", "result": map[string]any{"status": "ok", "id": 1}})
+	br.next(ctx, "turn_complete")
+	<-done
+
+	// 2. Missing required args -> hub answers Gemini directly with error, nothing sent to board.
+	write(t, ctx, conn, map[string]any{"type": "text_turn", "text": "bad_led"})
+	br.next(ctx, "turn_complete")
+	<-done
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(toolResps) != 2 {
+		t.Fatalf("got %d toolResponses, want 2: %v", len(toolResps), toolResps)
+	}
+	if toolResps[0]["id"] != "g1" || toolResps[0]["name"] != "schedule" {
+		t.Errorf("resp[0] = %v, want id=g1 name=schedule", toolResps[0])
+	}
+	out0 := toolResps[0]["response"].(map[string]any)["output"].(map[string]any)
+	if out0["status"] != "ok" {
+		t.Errorf("resp[0] output = %v, want status=ok", out0)
+	}
+	if toolResps[1]["id"] != "g2" || toolResps[1]["name"] != "device" {
+		t.Errorf("resp[1] = %v, want id=g2 name=device", toolResps[1])
+	}
+	out1 := toolResps[1]["response"].(map[string]any)["output"].(map[string]any)
+	if out1["status"] != "error" {
+		t.Errorf("resp[1] output = %v, want status=error", out1)
 	}
 }
