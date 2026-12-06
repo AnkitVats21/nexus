@@ -17,5 +17,6 @@ pub mod output;
 pub mod player;
 pub mod process;
 pub mod relay;
+pub mod relay_policy;
 pub mod volume;
 pub mod webm;
