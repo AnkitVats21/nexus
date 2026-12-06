@@ -10,7 +10,7 @@ use crate::player::Player;
 use crate::process;
 use std::collections::BTreeMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -202,6 +202,30 @@ impl Volume for Remembered {
         self.save(level.min(100));
         Ok(())
     }
+}
+
+/// The speaker's own volume through bluez-alsa, remembered per speaker
+/// (`speaker_volumes.json`, shared with the Go Orbit); else the player's.
+pub fn speaker_volume(
+    audio_device: &str,
+    player: &Arc<Player>,
+    mac: &str,
+    state_dir: &Path,
+    ended: Arc<AtomicBool>,
+) -> Arc<dyn Volume> {
+    if !audio_device.starts_with("bluealsa") || !Amixer::available() {
+        return Arc::new(Software(player.clone()));
+    }
+    let amixer = Amixer {
+        device: "bluealsa".into(),
+    };
+    log::info!("volume: the speaker's own, through amixer");
+    Remembered::begin(
+        Box::new(amixer),
+        state_dir.join("speaker_volumes.json"),
+        mac.to_owned(),
+        ended,
+    )
 }
 
 #[cfg(test)]

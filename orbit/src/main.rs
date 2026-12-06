@@ -5,11 +5,10 @@ use orbit::cache::Cache;
 use orbit::config::{Config, USAGE};
 use orbit::hub::{Parts, Session, Settings};
 use orbit::player::{Event, Player, Source};
-use orbit::volume::{Amixer, Remembered, Software, Volume};
+use orbit::volume::{self, Software};
 use orbit::cast::Cast;
 use orbit::lounge::{self, Theme};
 use orbit::{dial, log, output, relay};
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver};
@@ -145,7 +144,13 @@ fn main() -> ExitCode {
         log::info!("Bluetooth speaker {} connected: offering playback as {name:?}", device.name);
 
         let volume_ended = Arc::new(AtomicBool::new(false));
-        p.volume = speaker_volume(&config, &player, &device, volume_ended.clone());
+        p.volume = volume::speaker_volume(
+            &config.audio_device,
+            &player,
+            &device.mac,
+            &config.state_dir,
+            volume_ended.clone(),
+        );
         let (ctl, poke) = (ctl.clone(), poke.clone());
         p.speaker_gone = Some(Box::new(move || {
             let _ = poke.try_send(());
@@ -161,10 +166,9 @@ fn main() -> ExitCode {
 fn start_cast(config: &Config) -> (Arc<Cast>, Option<Arc<dial::Dial>>) {
     let name = if config.cast_name.is_empty() { &config.satellite_name } else { &config.cast_name };
     let cast = Cast::new(config.satellite_id.clone());
-    let state_dir = levels_file().parent().map(PathBuf::from).unwrap_or_default();
     for theme in [Theme::YouTube, Theme::Music] {
         let to = cast.clone();
-        let session = lounge::Session::start(theme, name.clone(), state_dir.clone(), move |session, messages| {
+        let session = lounge::Session::start(theme, name.clone(), config.state_dir.clone(), move |session, messages| {
             to.from_phone(session, messages)
         });
         cast.add_session(session);
@@ -205,27 +209,6 @@ fn settings(config: &Config, name: &str) -> Settings {
         id: config.satellite_id.clone(),
         name: name.to_owned(),
     }
-}
-
-/// The speaker's own volume through bluez-alsa, remembered per speaker;
-/// else the player's.
-fn speaker_volume(config: &Config, player: &Arc<Player>, device: &Device, ended: Arc<AtomicBool>) -> Arc<dyn Volume> {
-    if !config.audio_device.starts_with("bluealsa") || !Amixer::available() {
-        return Arc::new(Software(player.clone()));
-    }
-    let amixer = Amixer {
-        device: "bluealsa".into(),
-    };
-    log::info!("volume: the speaker's own, through amixer");
-    Remembered::begin(Box::new(amixer), levels_file(), device.mac.clone(), ended)
-}
-
-/// Shared with the Go Orbit, so the levels carry over.
-fn levels_file() -> PathBuf {
-    let state = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"));
-    state.join("nexus-orbit/speaker_volumes.json")
 }
 
 /// Plays one URL to its end, showing progress.

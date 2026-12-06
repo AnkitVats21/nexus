@@ -19,6 +19,8 @@ pub struct Config {
     /// Where songs are kept, and how much (0: no cache).
     pub cache_dir: PathBuf,
     pub cache_max_mb: u64,
+    /// Where persistent state lives (remembered speaker volumes, lounge ids).
+    pub state_dir: PathBuf,
     /// A hub to lend this connection to (the relay role), and its token.
     pub relay_hub: String,
     pub relay_token: String,
@@ -77,6 +79,7 @@ impl Config {
             .unwrap_or_else(|| "orbit-satellite".into());
         let home = env("HOME").unwrap_or_default();
         let cache_home = env("XDG_CACHE_HOME").map_or_else(|| PathBuf::from(&home).join(".cache"), PathBuf::from);
+        let state_home = env("XDG_STATE_HOME").map_or_else(|| PathBuf::from(&home).join(".local/state"), PathBuf::from);
 
         let mut c = Config {
             hub: env("NEXUS_HUB").unwrap_or_default(),
@@ -94,6 +97,7 @@ impl Config {
                 Some(v) => v.parse().map_err(|_| format!("$ORBIT_CACHE_MAX_MB: not a number: {v:?}"))?,
                 None => 2048,
             },
+            state_dir: state_home.join("nexus-orbit"),
             relay_hub: env("ORBIT_RELAY_HUB").unwrap_or_default(),
             relay_token: String::new(),
             play_url: String::new(),
@@ -249,5 +253,9 @@ mod tests {
         let c = parse(&["--play-url=x", "--one-speaker=false"], &[("ORBIT_AUDIO_DEVICE", "hw:1"), ("ORBIT_ONE_SPEAKER", "true")]).unwrap();
         assert_eq!(c.audio_device, "hw:1");
         assert!(!c.one_speaker);
+        let c = parse(&["--play-url=x"], &[("HOME", "/home/pi")]).unwrap();
+        assert_eq!(c.state_dir, PathBuf::from("/home/pi/.local/state/nexus-orbit"));
+        let c = parse(&["--play-url=x"], &[("HOME", "/home/pi"), ("XDG_STATE_HOME", "/var/lib")]).unwrap();
+        assert_eq!(c.state_dir, PathBuf::from("/var/lib/nexus-orbit"));
     }
 }
