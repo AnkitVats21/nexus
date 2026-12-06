@@ -33,6 +33,7 @@ Rust target `aarch64-unknown-linux-musl`, and builds one static binary at
 | `relay`, `relay_policy` | The relay role: TCP streams for the hub, YouTube on port 443 only, public addresses only |
 | `volume` | The speaker's level through `amixer -D bluealsa`, remembered per speaker |
 | `bluetooth`, `local_api` | `bluetoothctl`, the speaker watch, and the local HTTP API (Bluetooth + AirPlay hooks) |
+| `buttons` | The speaker's media buttons (AVRCP keys from BlueZ's input device) sent to the hub as `music_action`s |
 | `airplay` | Speaker sharing with `shairport-sync` over D-Bus |
 | `dial`, `lounge`, `cast` | YouTube Cast receiver: SSDP/DIAL discovery, Lounge long-poll, and hub bridge |
 | `config` | Flags, environment, and XDG cache/state directories, as the Go Orbit's |

@@ -7,6 +7,7 @@
 //! the timed reports, with no async runtime.
 
 use crate::airplay::AirPlay;
+use crate::buttons::Button;
 use crate::cache::Cache;
 use crate::cast::Cast;
 use crate::link::{self, Ended, Socket, PING_EVERY, PROTO, SILENCE};
@@ -43,6 +44,8 @@ pub struct Parts {
     pub airplay: Option<Arc<AirPlay>>,
     /// A phone casting from YouTube: Orbit is a controller for it too.
     pub cast: Option<Arc<Cast>>,
+    /// The speaker's media buttons: presses go to the hub as actions.
+    pub buttons: Option<Receiver<Button>>,
 }
 
 /// A running session. Ends (stopping the music) when stopped or dropped.
@@ -201,6 +204,9 @@ impl Link {
         }
         // Events from before this connection are about nothing it knows.
         while self.parts.events.try_recv().is_ok() {}
+        if let Some(buttons) = &self.parts.buttons {
+            while buttons.try_recv().is_ok() {}
+        }
 
         let now = Instant::now();
         let (mut heard, mut reported, mut pinged, mut volume_checked) = (now, now, now, now);
@@ -243,6 +249,7 @@ impl Link {
                     self.report_volume(&mut socket, false)?;
                 }
                 self.cast(&mut socket)?;
+                self.buttons(&mut socket)?;
                 if pinged.elapsed() >= PING_EVERY {
                     pinged = Instant::now();
                     socket.send(Message::Ping(Default::default()))?;
@@ -479,6 +486,23 @@ impl Link {
                 log::warn!("could not set the volume: {err}");
             }
             self.report_volume(socket, true)?;
+        }
+        Ok(())
+    }
+
+    /// Passes the speaker's button presses on while the song is here; with
+    /// the music on another edge they would control music elsewhere.
+    fn buttons(&mut self, socket: &mut Socket) -> tungstenite::Result<()> {
+        let Some(buttons) = &self.parts.buttons else {
+            return Ok(());
+        };
+        let presses: Vec<Button> = buttons.try_iter().collect();
+        for button in presses {
+            if self.track.id.is_empty() {
+                log::info!("speaker button: nothing playing here, ignored");
+                continue;
+            }
+            link::send(socket, json!({"type": "music_action", "action": button.action()}))?;
         }
         Ok(())
     }

@@ -3,6 +3,7 @@
 
 pub mod airplay;
 pub mod bluetooth;
+pub mod buttons;
 pub mod cache;
 pub mod cast;
 pub mod config;

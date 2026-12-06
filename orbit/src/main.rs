@@ -1,5 +1,6 @@
 use orbit::airplay::{self, AirPlay};
 use orbit::bluetooth::{Ctl, Device};
+use orbit::buttons;
 use orbit::local_api::Api;
 use orbit::cache::Cache;
 use orbit::config::{Config, USAGE};
@@ -100,6 +101,7 @@ fn main() -> ExitCode {
         speaker_gone: None,
         airplay: Some(airplay),
         cast: cast.as_ref().map(|(cast, _)| cast.clone()),
+        buttons: config.require_bluetooth.then(buttons::start),
     });
 
     if !config.require_bluetooth {
