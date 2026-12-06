@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"nexus/pkg/hub/recap"
 	"nexus/pkg/hub/toolset"
 
 	"github.com/coder/websocket"
@@ -482,5 +483,59 @@ func TestVoiceMemorySetup(t *testing.T) {
 	data, _ = v.buildSetupLocked()
 	if s := string(data); !strings.Contains(s, "save_to_memory") || !strings.Contains(s, "Old fact two") {
 		t.Fatalf("board memory dropped without the hub's: %s", s)
+	}
+}
+
+// With recaps the hub asks for the replies' text, keeps the session's
+// transcript (not sending the replies' text to a board that didn't ask),
+// and puts recent recaps in the instructions.
+func TestVoiceRecaps(t *testing.T) {
+	dir := t.TempDir()
+	store := tools.NewMemoryStore(filepath.Join(dir, "memory.jsonl"))
+	reg := tools.NewDefaultRegistry(tools.Config{Memory: store})
+	local := toolset.NewLocal(reg, nil, "web_search", "music_search", "music_track")
+	got := make(chan string, 1)
+	recaps := recap.New(recap.Config{Dir: dir, Memory: store, Summarise: func(_ context.Context, p string) (string, error) {
+		got <- p
+		return `{"recap":"The user talked about a trip to Goa.","remember":[],"forget":[]}`, nil
+	}})
+
+	h := New(Config{GeminiKey: "k", MCP: local, Memory: store, Recaps: recaps})
+	v := h.voiceFor("x")
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.start = sessionStartMsg{Setup: boardSetup()}
+	v.active = true
+	v.tr = recap.NewTranscript("x", time.Now())
+	data, gc := v.buildSetupLocked()
+	if s := string(data); !strings.Contains(s, `"outputAudioTranscription":{}`) || !strings.Contains(s, "don't announce") {
+		t.Fatalf("setup: %s", s)
+	}
+	if v.boardWantsOut {
+		t.Fatal("the board didn't ask for the replies' text")
+	}
+	v.gc = gc
+	v.mu.Unlock()
+	v.onGemini(gc, []byte(`{"serverContent":{"inputTranscription":{"text":"we're going to Goa"}}}`))
+	v.onGemini(gc, []byte(`{"serverContent":{"inputTranscription":{"text":" next month with Priya"}}}`))
+	v.onGemini(gc, []byte(`{"serverContent":{"outputTranscription":{"text":"Sounds fun!"}}}`))
+	v.mu.Lock()
+	v.gc = nil // no real connection to close
+	v.endLocked(false)
+	select {
+	case p := <-got:
+		if !strings.Contains(p, "user: we're going to Goa next month with Priya\nassistant: Sounds fun!\n") {
+			t.Fatalf("prompt:\n%s", p)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("not summarised")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for recaps.Context(3, time.Hour) == "" && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	data, _ = v.buildSetupLocked()
+	if !strings.Contains(string(data), "less than an hour ago: The user talked about a trip to Goa.") {
+		t.Fatalf("recap missing from the setup: %s", data)
 	}
 }

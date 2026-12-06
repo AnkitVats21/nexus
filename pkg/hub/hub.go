@@ -38,6 +38,7 @@ import (
 	"nexus/pkg/hub/bluetooth"
 	"nexus/pkg/hub/cache"
 	"nexus/pkg/hub/directory"
+	"nexus/pkg/hub/recap"
 	"nexus/pkg/hub/relay"
 	"nexus/pkg/hub/toolset"
 	"nexus/pkg/tools"
@@ -104,6 +105,9 @@ type Config struct {
 	DirectoryAll bool
 	// Offer grouped music/device/schedule tools in hub mode instead of the separate ones.
 	GroupedTools bool
+	// Keeps each voice session's transcript and, after it, a recap and
+	// memory changes; recent recaps go in the next session's instructions.
+	Recaps *recap.Store
 }
 
 type Hub struct {

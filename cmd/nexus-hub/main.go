@@ -14,6 +14,7 @@ import (
 	"nexus/pkg/hub"
 	"nexus/pkg/hub/cache"
 	"nexus/pkg/hub/directory"
+	"nexus/pkg/hub/recap"
 	"nexus/pkg/hub/toolset"
 	"nexus/pkg/tools"
 	"os"
@@ -48,6 +49,10 @@ func main() {
 		"run nexus-mcp's tools (news, weather, web search, music lookups) in this process; the MCP server serves only the tools not run here")
 	memoryFile := flag.String("memory-file", "",
 		"long-term memory for the memory voice tool, in hub mode instead of the board's own (e.g. /var/lib/nexus-hub/memory.jsonl; empty = the board's)")
+	transcriptDir := flag.String("transcript-dir", "",
+		"keep each voice session's transcript here and, after it, a recap and memory changes (e.g. /var/lib/nexus-hub/transcripts; empty = off)")
+	transcriptDays := flag.Int("transcript-days", 3, "days transcripts are kept (recaps and memory stay)")
+	recapModel := flag.String("recap-model", recap.DefaultModel, "Gemini text model that summarises a finished session")
 	musicAPI := flag.String("music-api", os.Getenv("NEXUS_MCP_MUSIC_API"),
 		"Invidious-compatible API for the local music tools (default $NEXUS_MCP_MUSIC_API, else --invidious-url; none: music lookups go to MCP)")
 	music := flag.Bool("music", true, "run the music (queue, lookups, outputs) for the edges")
@@ -134,6 +139,17 @@ func main() {
 		local = toolset.NewLocal(reg, log, localSkip(geminiKey != "", musicURL != "")...)
 		log.Info("Local tools", "names", toolset.JoinNames(local.Names()))
 	}
+	var recaps *recap.Store
+	if *transcriptDir != "" {
+		var sum recap.Summarise
+		if geminiKey != "" {
+			sum = recap.Gemini(&http.Client{Timeout: 60 * time.Second}, "", geminiKey, *recapModel)
+		}
+		recaps = recap.New(recap.Config{Dir: *transcriptDir, KeepDays: *transcriptDays, Memory: memory,
+			Summarise: sum, Log: log.With("component", "recap")})
+		log.Info("Transcripts and recaps", "dir", *transcriptDir, "days", *transcriptDays, "model", *recapModel,
+			"memory", memory != nil)
+	}
 	var mcp toolset.Tools
 	switch {
 	case local != nil && remote != nil:
@@ -189,7 +205,7 @@ func main() {
 	}
 	h := hub.New(hub.Config{Version: version, Tokens: tokens, AgentTokens: agentTokens, WebDir: *webDir, Log: log,
 		GeminiKey: geminiKey, Uplink: *uplink, MCP: mcp, Tracks: tracks, Cache: musicCache, Memory: memory, BluetoothAPI: bt,
-		Directory: *serveDir, DirectoryAll: *directoryAll, GroupedTools: *groupedTools})
+		Directory: *serveDir, DirectoryAll: *directoryAll, GroupedTools: *groupedTools, Recaps: recaps})
 	srv := &http.Server{Addr: *listen, Handler: h.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	ln, err := net.Listen("tcp", *listen)

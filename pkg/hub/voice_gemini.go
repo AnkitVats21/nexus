@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"nexus/pkg/hub/bluetooth"
+	"nexus/pkg/hub/recap"
 	"nexus/pkg/hub/toolset"
 
 	"github.com/coder/websocket"
@@ -116,10 +117,25 @@ func (v *voiceSession) buildSetupLocked() ([]byte, *geminiConn) {
 		decls = kept
 		dropBoardMemory(setup)
 		text := memoryInstruction
+		if v.h.cfg.Recaps != nil {
+			text = memoryInstructionRecaps
+		}
 		if sum := v.h.cfg.Memory.Summary(memorySummaryBytes); sum != "" {
 			text += " What you remember so far:\n" + sum
 		}
 		addInstruction(setup, text)
+	}
+	_, v.boardWantsOut = v.start.Setup["outputAudioTranscription"]
+	if v.h.cfg.Recaps != nil {
+		// The transcript needs the replies' text even when the board
+		// doesn't show it (then it isn't sent on).
+		setup["outputAudioTranscription"] = map[string]any{}
+		if _, ok := setup["inputAudioTranscription"]; !ok {
+			setup["inputAudioTranscription"] = map[string]any{}
+		}
+		if text := v.h.cfg.Recaps.Context(recapsShown, recapsWithin); text != "" {
+			addInstruction(setup, text)
+		}
 	}
 	if gc.search {
 		// get_weather is the fallback for models without search.
@@ -250,6 +266,7 @@ func (v *voiceSession) onGemini(gc *geminiConn, data []byte) {
 	if sc := m.ServerContent; sc != nil {
 		if sc.InputTranscription != nil && sc.InputTranscription.Text != "" {
 			v.owed = true
+			v.tr.Add(recap.User, sc.InputTranscription.Text)
 			v.sendBoardLocked(map[string]any{"type": "transcription", "role": "user", "text": sc.InputTranscription.Text})
 		}
 		if sc.ModelTurn != nil {
@@ -271,7 +288,10 @@ func (v *voiceSession) onGemini(gc *geminiConn, data []byte) {
 			}
 		}
 		if sc.OutputTranscription != nil && sc.OutputTranscription.Text != "" && !v.dropReply {
-			v.sendBoardLocked(map[string]any{"type": "transcription", "role": "model", "text": sc.OutputTranscription.Text})
+			v.tr.Add(recap.Assistant, sc.OutputTranscription.Text)
+			if v.boardWantsOut || v.h.cfg.Recaps == nil {
+				v.sendBoardLocked(map[string]any{"type": "transcription", "role": "model", "text": sc.OutputTranscription.Text})
+			}
 		}
 		if sc.Interrupted {
 			v.log.Info("Reply interrupted (Gemini)")
@@ -320,6 +340,7 @@ func (v *voiceSession) onGemini(gc *geminiConn, data []byte) {
 				fc.Name = dec.Tool
 				fc.Args = dec.Args
 			}
+			v.tr.AddTool(fc.Name + " " + string(fc.Args))
 			if v.musicTools && musicToolNames[fc.Name] {
 				v.sendBoardLocked(map[string]any{"type": "reply_owed", "name": fc.Name, "kind": "music"})
 				go v.callMusic(gc, fc.ID, fc.Name, fc.Args)
@@ -470,6 +491,7 @@ func (v *voiceSession) sendToolResponse(gc *geminiConn, id string, result json.R
 		v.log.Warn("Tool response for a closed connection", "id", id)
 		return
 	}
+	v.tr.AddTool("result: " + string(result))
 	fr := map[string]any{"id": id, "response": map[string]any{"output": result}}
 	if name := gc.groupedNames[id]; name != "" {
 		fr["name"] = name

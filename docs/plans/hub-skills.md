@@ -6,7 +6,8 @@ merged; memory built natively instead (`pkg/tools/memory.go`, the
 Pi with `--memory-file`. Everything runs on the Pi for now; Lightsail later.
 Brave search and Home Assistant (`ha-mcp`) are deferred: not configured
 anywhere. Step 2 (grouped tools) built behind `--grouped-tools`; voice
-test on the Pi next. Step 6b (conversation recaps) planned.
+test on the Pi next. Step 6b (conversation recaps) built: `pkg/hub/recap`, hub flags
+`--transcript-dir`, `--transcript-days`, `--recap-model`.
 
 ## Goal
 1. Gemini can use what today only the HTTP APIs offer (reminders, recordings,
@@ -177,10 +178,13 @@ memory only grows when the model calls the `memory` tool mid-conversation.
   resumption handle has expired.
 - **Live prompt:** the `memory` tool stays for "remember this"; the
   instruction to remember things on its own goes, the summariser does that.
-- Also: `contextWindowCompression` (sliding window) in the setup, so a long
-  single session isn't cut off by Gemini's session limit.
+- `contextWindowCompression`: the board already sets it.
 
-Open: how many recaps go in the setup, and how long transcripts are kept.
+Built with: the last 3 recaps from 7 days (labelled "about 3 hours ago",
+no time zone), transcripts kept 3 days, 50 recaps kept, summariser
+`gemini-3.5-flash-lite` (3.8 Flash Lite exists only as TTS). Sessions with
+fewer than 4 words from the user are not summarised. What tools did (list
+items, reminders, music) is not remembered.
 
 ### 7. Later
 - `if`/`else` over hub state (`music.state`, `music.output`, time) and step

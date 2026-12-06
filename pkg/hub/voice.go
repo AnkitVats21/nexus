@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"nexus/pkg/hub/bluetooth"
+	"nexus/pkg/hub/recap"
 
 	"github.com/coder/websocket"
 )
@@ -51,6 +52,13 @@ const (
 	memoryInstruction  = "You have a long-term memory (the memory tool). When the user asks you to remember something, " +
 		"or you learn something lasting about them, remember it. Before answering a question that may depend on " +
 		"what you were told before, recall it."
+	// With recaps, what is learnt is remembered after the conversation.
+	memoryInstructionRecaps = "You have a long-term memory (the memory tool). Use it when the user asks you to remember " +
+		"or forget something. What you learn in conversation is remembered for you after it ends: don't save it yourself " +
+		"and don't announce that you will remember it. Before answering a question that may depend on what you were " +
+		"told before, recall it."
+	recapsShown  = 3                  // recaps in the instructions
+	recapsWithin = 7 * 24 * time.Hour // and how old they may be
 )
 
 // Board -> hub voice messages.
@@ -103,6 +111,9 @@ type voiceSession struct {
 	searchRefused map[string]bool
 
 	micBytes int // this session's mic audio, logged at its end
+
+	tr            *recap.Transcript // this session's text, for Config.Recaps
+	boardWantsOut bool              // the board asked for the model's transcription
 
 	opusDec      *opusDecoder
 	uplinkFormat string
@@ -325,6 +336,9 @@ func (v *voiceSession) startSession(m sessionStartMsg) {
 		v.parkTimer = nil
 	}
 	v.active = true
+	if v.h.cfg.Recaps != nil && v.tr == nil {
+		v.tr = recap.NewTranscript(v.id, time.Now())
+	}
 	v.endSent = false
 	v.announced = false
 	v.tries = 0
@@ -396,6 +410,10 @@ func (v *voiceSession) endLocked(keep bool) {
 		if v.h.music != nil {
 			v.h.music.voiceActive(v.id, false)
 		}
+	}
+	if v.tr != nil {
+		v.h.cfg.Recaps.Finish(v.tr)
+		v.tr = nil
 	}
 	if v.opusDec != nil {
 		v.opusDec.Close()
