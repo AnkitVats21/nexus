@@ -1,0 +1,26 @@
+{
+  "servers": [
+    {
+      "name": "memory",
+      "command": ["npx", "-y", "@modelcontextprotocol/server-memory"],
+      "env": {"MEMORY_FILE_PATH": "/var/lib/nexus-mcp/memory.jsonl"},
+      "tools": {
+        "search_nodes": {"as": "memory_search"},
+        "open_nodes": {"as": "memory_open"},
+        "create_entities": {"as": "memory_add"},
+        "add_observations": {"as": "memory_note"},
+        "delete_observations": {"as": "memory_forget"}
+      }
+    },
+    {
+      "name": "brave",
+      "command": ["npx", "-y", "@brave/brave-search-mcp-server"],
+      "env_files": {"BRAVE_API_KEY": "/etc/nexus-mcp/brave_key"},
+      "tools": {
+        "brave_web_search": {"force": {"count": 5}},
+        "brave_news_search": {"force": {"count": 5}},
+        "brave_local_search": {}
+      }
+    }
+  ]
+}

@@ -58,8 +58,27 @@ The server reads these in `main.go` and passes them to the tools.
 | `GEMINI_API_KEY` | No | — | Google Gemini API key for `web_search` |
 | `GEMINI_API_KEY_FILE` | No | — | Path to a file containing the Gemini API key |
 | `NEXUS_MCP_MUSIC_API` | No | `https://stream.ankitm.xyz` | Invidious-compatible API (invidious-daemon) for the device's music lookups; its stream URLs must be resolved from the device's network |
+| `NEXUS_MCP_GATEWAY` | No | — | JSON file listing other MCP servers whose tools are passed on (see Gateway below) |
 
 > **Security Note**: Never commit API keys or tokens into version control. `nexus-mcp` never logs or prints credentials.
+
+## Gateway
+
+With `NEXUS_MCP_GATEWAY` set, nexus-mcp also runs other MCP servers as
+stdio child processes (`pkg/gateway`) and offers their tools from the same
+`/mcp` address and token, so the board and the hub get them without running
+Node or Python themselves. Example: `packaging/nexus-mcp/gateway.example.json`.
+
+Per server: `command`, `env`, `env_files` (variable -> file holding a
+secret) and `tools`. Only the tools listed are offered; each can be renamed
+(`as`), given a new `description`, or have arguments fixed (`force`). A
+listed tool missing from the server, or named like a built-in tool, is
+logged and left out. A server that stops takes its tools away and is
+started again (5 s, doubling to 5 min). Clients re-read the tool list on
+their own schedule (the hub every 10 minutes, the board every 30).
+
+Keep the lists short: Gemini Live takes at most 32 tools in 24 KB, and
+every tool here is offered to it.
 
 ## Build and Run
 
