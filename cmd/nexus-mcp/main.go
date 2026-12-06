@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"nexus/pkg/gateway"
 	"nexus/pkg/tools"
 )
 
@@ -54,9 +55,25 @@ func main() {
 		MusicService:   musicSvc,
 	}
 
-	handler, _, err := NewHTTPHandler(cfg)
+	handler, mcpServer, err := NewHTTPHandler(cfg)
 	if err != nil {
 		log.Fatalf("Failed to initialize MCP server: %v", err)
+	}
+
+	// Other MCP servers whose tools are passed on (pkg/gateway).
+	ctx, stopGateway := context.WithCancel(context.Background())
+	defer stopGateway()
+	if path := strings.TrimSpace(os.Getenv("NEXUS_MCP_GATEWAY")); path != "" {
+		gcfg, err := gateway.Load(path)
+		if err != nil {
+			log.Fatalf("MCP gateway config: %v", err)
+		}
+		own := map[string]bool{}
+		for _, t := range tools.NewRegistry(nil, nil, nil, nil).Tools() {
+			own[t.Name] = true
+		}
+		gateway.New(mcpServer, func(name string) bool { return own[name] }, nil).Start(ctx, gcfg)
+		log.Printf("MCP gateway: %d servers from %s", len(gcfg.Servers), path)
 	}
 
 	srv := &http.Server{
@@ -83,6 +100,7 @@ func main() {
 		log.Fatalf("Server error: %v", err)
 	case sig := <-sigChan:
 		log.Printf("Received signal %v, shutting down gracefully...", sig)
+		stopGateway()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(ctx); err != nil {

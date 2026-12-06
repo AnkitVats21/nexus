@@ -114,6 +114,7 @@ func NewRegistry(news *NewsService, weather *WeatherService, search *SearchServi
 	addTool(r, "news_headlines", "Get top news headlines or search by topic/query for voice readout", false, news.Handler())
 	addTool(r, "web_search", "Search the web using Gemini with Google Search grounding for real-time information", false, search.Handler())
 	addTool(r, "weather", "Get current weather conditions and 1-7 day forecast for any location", false, weather.Handler())
+	addTool(r, "fetch_page", "Read a web page as plain text, for questions about a page the user names (an http or https address). Long pages come in parts: pass start to read on.", false, NewFetchService().Handler())
 	// Device-only tools: the device calls these itself; it does not offer
 	// them to the voice model.
 	addTool(r, "music_search", "Search YouTube for songs (device use)", true, music.SearchHandler())

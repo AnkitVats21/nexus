@@ -152,14 +152,14 @@ func TestLocalTools(t *testing.T) {
 	reg, _ := stubRegistry(t, "")
 	l := NewLocal(reg, nil)
 
-	if got := strings.Join(l.Names(), ","); got != "news_headlines,web_search,weather,music_search,music_track" {
+	if got := strings.Join(l.Names(), ","); got != "news_headlines,web_search,weather,fetch_page,music_search,music_track" {
 		t.Fatalf("names %s", got)
 	}
 	// Device-only tools are hidden from Gemini; web_search goes with builtin search.
-	if got := names(l.Declarations(ctx, nil, false)); got != "news_headlines,web_search,weather" {
+	if got := names(l.Declarations(ctx, nil, false)); got != "news_headlines,web_search,weather,fetch_page" {
 		t.Fatalf("declarations %s", got)
 	}
-	if got := names(l.Declarations(ctx, map[string]bool{"weather": true}, true)); got != "news_headlines" {
+	if got := names(l.Declarations(ctx, map[string]bool{"weather": true}, true)); got != "news_headlines,fetch_page" {
 		t.Fatalf("declarations %s", got)
 	}
 	for _, d := range l.Declarations(ctx, nil, false) {
@@ -229,13 +229,13 @@ func TestLocalToolsSkip(t *testing.T) {
 	ctx := context.Background()
 	reg, _ := stubRegistry(t, "")
 	l := NewLocal(reg, nil, "web_search", "music_search", "music_track")
-	if got := strings.Join(l.Names(), ","); got != "news_headlines,weather" {
+	if got := strings.Join(l.Names(), ","); got != "news_headlines,weather,fetch_page" {
 		t.Fatalf("names %s", got)
 	}
 	if l.Has("web_search") || l.Has("music_track") || !l.Has("weather") {
 		t.Fatal("Has")
 	}
-	if got := names(l.Declarations(ctx, nil, false)); got != "news_headlines,weather" {
+	if got := names(l.Declarations(ctx, nil, false)); got != "news_headlines,weather,fetch_page" {
 		t.Fatalf("declarations %s", got)
 	}
 	remote := &fakeTools{name: "remote", have: map[string]bool{"web_search": true, "music_track": true}}
