@@ -35,6 +35,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"nexus/pkg/hub/cache"
 	"nexus/pkg/hub/directory"
 	"nexus/pkg/hub/relay"
 
@@ -85,7 +86,7 @@ type Config struct {
 	// Where songs are looked up (nil = the hub doesn't run the music).
 	Tracks TrackSource
 	// Songs kept for the players (nil = none; they stream from YouTube).
-	Cache *MusicCache
+	Cache *cache.Store
 	// Orbit's Bluetooth API on this machine (orbit --bluetooth-api),
 	// served to the dashboard at /hub/bluetooth; nil = none.
 	BluetoothAPI *url.URL
@@ -279,7 +280,7 @@ func (h *Hub) Handler() http.Handler {
 		mux.Handle("/hub/bluetooth/", bt)
 	}
 	if h.cfg.Cache != nil {
-		mux.Handle(CachePath, h.cfg.Cache)
+		mux.Handle(cache.Path, h.cfg.Cache)
 	}
 	// The songs the hub keeps, for the dashboard ({"enabled": false} without
 	// a cache).

@@ -6,13 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"nexus/pkg/hub/cache"
 
 	"github.com/coder/websocket"
 )
@@ -355,11 +356,11 @@ func TestMusicCache(t *testing.T) {
 		w.Write(song)
 	}))
 	t.Cleanup(cdn.Close)
-	cache, err := NewMusicCache(t.TempDir(), 10<<20, nil)
+	mc, err := cache.New(t.TempDir(), 10<<20, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := New(Config{Version: "test", Tokens: []string{testToken}, Tracks: &cdnTracks{cdn: cdn.URL}, Cache: cache})
+	h := New(Config{Version: "test", Tokens: []string{testToken}, Tracks: &cdnTracks{cdn: cdn.URL}, Cache: mc})
 	srv := httptest.NewServer(h.Handler())
 	t.Cleanup(srv.Close)
 	board := connectEdge(t, ctx, srv.URL, "board", boardRoles)
@@ -368,7 +369,7 @@ func TestMusicCache(t *testing.T) {
 	if p := board.next(ctx, "music_play"); p["url"] != cdn.URL+"/a" {
 		t.Fatalf("first play: %v", p["url"])
 	}
-	for !cache.Has("a") {
+	for !mc.Has("a") {
 		if ctx.Err() != nil {
 			t.Fatal("a was never cached")
 		}
@@ -380,7 +381,7 @@ func TestMusicCache(t *testing.T) {
 	// Played again: from the hub.
 	write(t, ctx, board.conn, map[string]any{"type": "music_action", "action": "play", "id": "a"})
 	p := board.next(ctx, "music_play")
-	want := srv.URL + CachePath + "a.webm"
+	want := srv.URL + cache.Path + "a.webm"
 	if p["url"] != want {
 		t.Fatalf("second play: %v, want %s", p["url"], want)
 	}
@@ -400,7 +401,7 @@ func TestMusicCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var list CacheList
+	var list cache.List
 	json.NewDecoder(lr.Body).Decode(&list)
 	lr.Body.Close()
 	var sum int64
@@ -409,28 +410,6 @@ func TestMusicCache(t *testing.T) {
 	}
 	if !list.Enabled || list.Songs["a"] != int64(len(song)) || list.UsedBytes != sum || list.MaxBytes != 10<<20 || list.MaxDurS != 20*60 {
 		t.Fatalf("/hub/cache: %+v", list)
-	}
-	// Over the size: the least recently used goes.
-	small, _ := NewMusicCache(t.TempDir(), 250<<10, nil)
-	for _, id := range []string{"x1", "x2", "x3"} {
-		small.Fetch(id, cdn.URL+"/"+id, 200)
-		for !small.Has(id) {
-			if ctx.Err() != nil {
-				t.Fatalf("%s was never cached", id)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		time.Sleep(20 * time.Millisecond)
-		if id == "x2" {
-			small.Has("x1") // used again: x2 is now the oldest
-		}
-	}
-	time.Sleep(20 * time.Millisecond)
-	if _, err := os.Stat(small.path("x2")); err == nil {
-		t.Error("x2 (least recently used) should have been evicted")
-	}
-	if !small.Has("x1") || !small.Has("x3") {
-		t.Error("x1 and x3 should be kept")
 	}
 }
 
@@ -614,32 +593,5 @@ func TestMusicVolumeTarget(t *testing.T) {
 	}
 	if v := orbit.next(ctx, "music_volume"); v["volume"] != float64(100) {
 		t.Fatalf("speaker got %v", v)
-	}
-}
-
-// Songs over twenty minutes, or of unknown length, are not cached; twenty
-// minutes exactly is.
-func TestMusicCacheSkipsLongSongs(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	song := make([]byte, 64<<10)
-	var hits atomic.Int32
-	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		w.Write(song)
-	}))
-	t.Cleanup(cdn.Close)
-	cache, _ := NewMusicCache(t.TempDir(), 10<<20, nil)
-	cache.Fetch("long", cdn.URL+"/long", 20*60+1)
-	cache.Fetch("unknown", cdn.URL+"/unknown", 0)
-	cache.Fetch("max", cdn.URL+"/max", 20*60)
-	for !cache.Has("max") {
-		if ctx.Err() != nil {
-			t.Fatal("a twenty-minute song was never cached")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if cache.Has("long") || cache.Has("unknown") || hits.Load() != 1 {
-		t.Fatalf("long or unknown-length song fetched (%d downloads)", hits.Load())
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"nexus/pkg/hub"
+	"nexus/pkg/hub/cache"
 	"nexus/pkg/hub/directory"
 	"nexus/pkg/tools"
 	"os"
@@ -164,11 +165,11 @@ func main() {
 			}
 		}
 	}
-	var cache *hub.MusicCache
+	var musicCache *cache.Store
 	if tracks != nil && *cacheMB > 0 {
-		if cache, err = hub.NewMusicCache(*cacheDir, int64(*cacheMB)<<20, log); err != nil {
+		if musicCache, err = cache.New(*cacheDir, int64(*cacheMB)<<20, log); err != nil {
 			log.Warn("No music cache", "dir", *cacheDir, "err", err)
-			cache = nil
+			musicCache = nil
 		}
 	}
 	var bt *url.URL
@@ -179,7 +180,7 @@ func main() {
 		}
 	}
 	h := hub.New(hub.Config{Version: version, Tokens: tokens, AgentTokens: agentTokens, WebDir: *webDir, Log: log,
-		GeminiKey: geminiKey, Uplink: *uplink, MCP: mcp, Tracks: tracks, Cache: cache, BluetoothAPI: bt,
+		GeminiKey: geminiKey, Uplink: *uplink, MCP: mcp, Tracks: tracks, Cache: musicCache, BluetoothAPI: bt,
 		Directory: *serveDir, DirectoryAll: *directoryAll})
 	srv := &http.Server{Addr: *listen, Handler: h.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
