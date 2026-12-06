@@ -1,4 +1,6 @@
-package hub
+// Package toolset routes voice-session and music tool calls to in-process
+// tools (Local), a remote MCP server (MCPClient), or both (Set).
+package toolset
 
 import (
 	"context"
@@ -12,8 +14,8 @@ import (
 )
 
 // Tools is what the voice session and the music lookups use to run tools:
-// the remote MCP client (MCPClient), the tools run in-process (LocalTools),
-// or both (ToolSet).
+// the remote MCP client (MCPClient), the tools run in-process (Local),
+// or both (Set).
 type Tools interface {
 	// Declarations are the tools as Gemini function declarations: device-only
 	// tools, names in skip and (with builtin search) web_search left out.
@@ -27,6 +29,9 @@ type Tools interface {
 	// (the device-only music tools). A tool error is an error.
 	CallStructured(ctx context.Context, name string, args json.RawMessage, out any) error
 }
+
+// None is a Tools implementation with no tools.
+var None Tools = noTools{}
 
 // noTools stands in when there are none.
 type noTools struct{}
@@ -43,20 +48,20 @@ func (noTools) CallStructured(_ context.Context, name string, _ json.RawMessage,
 // ─────────────────────────────────────────────────────────────────────────────
 // Local: nexus-mcp's tools, run in this process (the shared Go package).
 
-// LocalTools runs the tools of a nexus-mcp registry in-process. The same code
+// Local runs the tools of a nexus-mcp registry in-process. The same code
 // serves the board through the standalone server when the hub is away.
-type LocalTools struct {
+type Local struct {
 	reg  *tools.Registry
 	log  *slog.Logger
 	skip map[string]bool // not run here (no config): the remote server's
 }
 
-// NewLocalTools wraps reg, leaving out the tools named in skip.
-func NewLocalTools(reg *tools.Registry, log *slog.Logger, skip ...string) *LocalTools {
+// NewLocal wraps reg, leaving out the tools named in skip.
+func NewLocal(reg *tools.Registry, log *slog.Logger, skip ...string) *Local {
 	if log == nil {
 		log = slog.Default()
 	}
-	l := &LocalTools{reg: reg, log: log.With("component", "localtools"), skip: map[string]bool{}}
+	l := &Local{reg: reg, log: log.With("component", "localtools"), skip: map[string]bool{}}
 	for _, n := range skip {
 		l.skip[n] = true
 	}
@@ -64,7 +69,7 @@ func NewLocalTools(reg *tools.Registry, log *slog.Logger, skip ...string) *Local
 }
 
 // Names lists the tools run here, in registry order.
-func (l *LocalTools) Names() []string {
+func (l *Local) Names() []string {
 	var out []string
 	for _, t := range l.reg.Tools() {
 		if !l.skip[t.Name] {
@@ -74,7 +79,7 @@ func (l *LocalTools) Names() []string {
 	return out
 }
 
-func (l *LocalTools) Has(name string) bool {
+func (l *Local) Has(name string) bool {
 	if l == nil || l.skip[name] {
 		return false
 	}
@@ -82,7 +87,7 @@ func (l *LocalTools) Has(name string) bool {
 	return ok
 }
 
-func (l *LocalTools) Declarations(_ context.Context, skip map[string]bool, builtinSearch bool) []map[string]any {
+func (l *Local) Declarations(_ context.Context, skip map[string]bool, builtinSearch bool) []map[string]any {
 	if l == nil {
 		return nil
 	}
@@ -97,11 +102,11 @@ func (l *LocalTools) Declarations(_ context.Context, skip map[string]bool, built
 		}
 		list = append(list, mt)
 	}
-	return buildDeclarations(list, skip, builtinSearch, DefaultMCPMaxTools)
+	return buildDeclarations(list, skip, builtinSearch, DefaultMaxTools)
 }
 
 // run calls the tool; a panic in it is an error, not a dead hub.
-func (l *LocalTools) run(ctx context.Context, name string, args json.RawMessage) (res tools.Result, err error) {
+func (l *Local) run(ctx context.Context, name string, args json.RawMessage) (res tools.Result, err error) {
 	t, ok := l.reg.Get(name)
 	if !ok || l.skip[name] {
 		return tools.Result{}, errors.New("no such tool: " + name)
@@ -115,7 +120,7 @@ func (l *LocalTools) run(ctx context.Context, name string, args json.RawMessage)
 	return t.Call(ctx, args)
 }
 
-func (l *LocalTools) Call(ctx context.Context, name string, args json.RawMessage) json.RawMessage {
+func (l *Local) Call(ctx context.Context, name string, args json.RawMessage) json.RawMessage {
 	if l == nil {
 		return toolError("no such tool: " + name)
 	}
@@ -138,7 +143,7 @@ func (l *LocalTools) Call(ctx context.Context, name string, args json.RawMessage
 	return data
 }
 
-func (l *LocalTools) CallStructured(ctx context.Context, name string, args json.RawMessage, out any) error {
+func (l *Local) CallStructured(ctx context.Context, name string, args json.RawMessage, out any) error {
 	if l == nil {
 		return errors.New("no local tools")
 	}
@@ -159,21 +164,21 @@ func (l *LocalTools) CallStructured(ctx context.Context, name string, args json.
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ToolSet: local first, the remote server for the rest.
+// Set: local first, the remote server for the rest.
 
-// ToolSet routes a tool to Local when Local has it, else to Remote, so a
+// Set routes a tool to Local when Local has it, else to Remote, so a
 // tool only the remote server has still works. Either may be nil.
-type ToolSet struct {
+type Set struct {
 	Local, Remote Tools
-	// MaxTools caps the declarations offered to Gemini (default DefaultMCPMaxTools).
+	// MaxTools caps the declarations offered to Gemini (default DefaultMaxTools).
 	MaxTools int
 }
 
 func has(t Tools, name string) bool { return t != nil && t.Has(name) }
 
-func (s ToolSet) Has(name string) bool { return has(s.Local, name) || has(s.Remote, name) }
+func (s Set) Has(name string) bool { return has(s.Local, name) || has(s.Remote, name) }
 
-func (s ToolSet) Declarations(ctx context.Context, skip map[string]bool, builtinSearch bool) []map[string]any {
+func (s Set) Declarations(ctx context.Context, skip map[string]bool, builtinSearch bool) []map[string]any {
 	var out []map[string]any
 	seen := map[string]bool{}
 	if s.Local != nil {
@@ -192,7 +197,7 @@ func (s ToolSet) Declarations(ctx context.Context, skip map[string]bool, builtin
 		for k := range seen {
 			rskip[k] = true
 		}
-		if l, ok := s.Local.(*LocalTools); ok && l != nil {
+		if l, ok := s.Local.(*Local); ok && l != nil {
 			for _, n := range l.Names() {
 				rskip[n] = true
 			}
@@ -201,7 +206,7 @@ func (s ToolSet) Declarations(ctx context.Context, skip map[string]bool, builtin
 	}
 	max := s.MaxTools
 	if max <= 0 {
-		max = DefaultMCPMaxTools
+		max = DefaultMaxTools
 	}
 	var kept []map[string]any
 	total := 0
@@ -219,7 +224,7 @@ func (s ToolSet) Declarations(ctx context.Context, skip map[string]bool, builtin
 	return kept
 }
 
-func (s ToolSet) pick(name string) Tools {
+func (s Set) pick(name string) Tools {
 	if has(s.Local, name) {
 		return s.Local
 	}
@@ -229,17 +234,17 @@ func (s ToolSet) pick(name string) Tools {
 	return noTools{}
 }
 
-func (s ToolSet) Call(ctx context.Context, name string, args json.RawMessage) json.RawMessage {
+func (s Set) Call(ctx context.Context, name string, args json.RawMessage) json.RawMessage {
 	return s.pick(name).Call(ctx, name, args)
 }
 
-func (s ToolSet) CallStructured(ctx context.Context, name string, args json.RawMessage, out any) error {
+func (s Set) CallStructured(ctx context.Context, name string, args json.RawMessage, out any) error {
 	return s.pick(name).CallStructured(ctx, name, args, out)
 }
 
 // RemoteOnlyNames lists the names the remote server has that Local doesn't, for
 // the startup log.
-func RemoteOnlyNames(ctx context.Context, local *LocalTools, remote *MCPClient) []string {
+func RemoteOnlyNames(ctx context.Context, local *Local, remote *MCPClient) []string {
 	var out []string
 	for _, n := range remote.ToolNames(ctx) {
 		if !local.Has(n) {

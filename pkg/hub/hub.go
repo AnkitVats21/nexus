@@ -38,6 +38,7 @@ import (
 	"nexus/pkg/hub/cache"
 	"nexus/pkg/hub/directory"
 	"nexus/pkg/hub/relay"
+	"nexus/pkg/hub/toolset"
 
 	"github.com/coder/websocket"
 )
@@ -79,8 +80,8 @@ type Config struct {
 	// Voice uplink format: auto|pcm|opus (default "auto")
 	Uplink string
 	// Tools for voice sessions: the local ones, the remote MCP server's, or
-	// both (ToolSet); nil = none.
-	MCP Tools
+	// both (toolset.Set); nil = none.
+	MCP toolset.Tools
 	// How far ahead of playback the reply is sent (defaultVoiceLead).
 	VoiceLead time.Duration
 	// Where songs are looked up (nil = the hub doesn't run the music).
@@ -192,8 +193,8 @@ func New(cfg Config) *Hub {
 	if cfg.GeminiURL == "" {
 		cfg.GeminiURL = DefaultGeminiURL
 	}
-	if m, ok := cfg.MCP.(*MCPClient); cfg.MCP == nil || (ok && m == nil) {
-		cfg.MCP = noTools{}
+	if m, ok := cfg.MCP.(*toolset.MCPClient); cfg.MCP == nil || (ok && m == nil) {
+		cfg.MCP = toolset.None
 	}
 	if cfg.VoiceLead <= 0 {
 		cfg.VoiceLead = defaultVoiceLead
@@ -855,4 +856,9 @@ func (r edgeRoles) String() string {
 		names = append(names, "relay")
 	}
 	return strings.Join(names, ",")
+}
+
+func toolError(msg string) json.RawMessage {
+	data, _ := json.Marshal(map[string]any{"status": "error", "message": msg})
+	return data
 }

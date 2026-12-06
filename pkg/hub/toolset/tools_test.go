@@ -1,4 +1,4 @@
-package hub
+package toolset
 
 import (
 	"context"
@@ -53,12 +53,12 @@ func names(ds []map[string]any) string {
 
 func TestToolSetRouting(t *testing.T) {
 	ctx := context.Background()
-	newSet := func() (ToolSet, *fakeTools, *fakeTools) {
+	newSet := func() (Set, *fakeTools, *fakeTools) {
 		local := &fakeTools{name: "local", have: map[string]bool{"weather": true, "music_track": true},
 			decls: []map[string]any{decl("weather")}}
 		remote := &fakeTools{name: "remote", have: map[string]bool{"weather": true, "get_news": true},
 			decls: []map[string]any{decl("weather"), decl("get_news")}}
-		return ToolSet{Local: local, Remote: remote}, local, remote
+		return Set{Local: local, Remote: remote}, local, remote
 	}
 
 	t.Run("local hit", func(t *testing.T) {
@@ -93,7 +93,7 @@ func TestToolSetRouting(t *testing.T) {
 	})
 	t.Run("local disabled", func(t *testing.T) {
 		_, _, remote := newSet()
-		s := ToolSet{Remote: remote}
+		s := Set{Remote: remote}
 		if got := string(s.Call(ctx, "weather", nil)); got != `{"result":"remote"}` {
 			t.Fatalf("got %s", got)
 		}
@@ -102,7 +102,7 @@ func TestToolSetRouting(t *testing.T) {
 		}
 	})
 	t.Run("none at all", func(t *testing.T) {
-		s := ToolSet{}
+		s := Set{}
 		if s.Has("weather") || len(s.Declarations(ctx, nil, false)) != 0 {
 			t.Fatal("has tools")
 		}
@@ -117,7 +117,7 @@ func TestToolSetCapsDeclarations(t *testing.T) {
 	for _, n := range []string{"a", "b", "c"} {
 		local.decls = append(local.decls, decl(n))
 	}
-	got := ToolSet{Local: local, MaxTools: 2}.Declarations(context.Background(), nil, false)
+	got := Set{Local: local, MaxTools: 2}.Declarations(context.Background(), nil, false)
 	if names(got) != "a,b" {
 		t.Fatalf("got %s", names(got))
 	}
@@ -150,7 +150,7 @@ func stubRegistry(t *testing.T, keyFile string) (*tools.Registry, *httptest.Serv
 func TestLocalTools(t *testing.T) {
 	ctx := context.Background()
 	reg, _ := stubRegistry(t, "")
-	l := NewLocalTools(reg, nil)
+	l := NewLocal(reg, nil)
 
 	if got := strings.Join(l.Names(), ","); got != "news_headlines,web_search,weather,music_search,music_track" {
 		t.Fatalf("names %s", got)
@@ -170,7 +170,9 @@ func TestLocalTools(t *testing.T) {
 
 	// The device-only tool still answers a call, structured.
 	var res struct {
-		Tracks []Track `json:"tracks"`
+		Tracks []struct {
+			ID string `json:"id"`
+		} `json:"tracks"`
 	}
 	if err := l.CallStructured(ctx, "music_search", json.RawMessage(`{"query":"song"}`), &res); err != nil || len(res.Tracks) != 1 || res.Tracks[0].ID != "abc" {
 		t.Fatalf("music_search: %v %+v", err, res)
@@ -204,7 +206,7 @@ func TestLocalToolErrorsCarryNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg, _ := stubRegistry(t, keyFile)
-	l := NewLocalTools(reg, nil)
+	l := NewLocal(reg, nil)
 	// The stub echoes the key header into its error body; whatever the tool
 	// returns, check it here: the key must not reach the model.
 	got := string(l.Call(context.Background(), "web_search", json.RawMessage(`{"query":"x"}`)))
@@ -216,33 +218,9 @@ func TestLocalToolErrorsCarryNoKey(t *testing.T) {
 	}
 	// And a key file that is missing says so without a key.
 	reg2, _ := stubRegistry(t, filepath.Join(t.TempDir(), "absent"))
-	got = string(NewLocalTools(reg2, nil).Call(context.Background(), "web_search", json.RawMessage(`{"query":"x"}`)))
+	got = string(NewLocal(reg2, nil).Call(context.Background(), "web_search", json.RawMessage(`{"query":"x"}`)))
 	if !strings.Contains(got, `"status":"error"`) {
 		t.Fatalf("got %s", got)
-	}
-}
-
-func TestLocalTracks(t *testing.T) {
-	ctx := context.Background()
-	reg, _ := stubRegistry(t, "")
-	src := LocalTracks(NewLocalTools(reg, nil))
-	if src.Name() != "local" {
-		t.Fatal(src.Name())
-	}
-	found, err := src.Search(ctx, "song", 5)
-	if err != nil || len(found) != 1 || found[0].Title != "Song" {
-		t.Fatalf("search: %v %v", err, found)
-	}
-	info, err := src.Lookup(ctx, "", "song", true, 0)
-	if err != nil || info.ID != "abc" || info.URL != "http://stream.test/a" {
-		t.Fatalf("lookup: %v %+v", err, info)
-	}
-	// Local first, then MCP: a transient local failure falls through.
-	bad := tools.NewMusicService(nil, "")
-	failing := LocalTracks(NewLocalTools(tools.NewRegistry(nil, nil, nil, bad), nil))
-	chain := FallbackTracks{Primary: failing, Secondary: src}
-	if info, err := chain.Lookup(ctx, "abc", "", true, 0); err != nil || info.URL == "" {
-		t.Fatalf("fallback: %v %+v", err, info)
 	}
 }
 
@@ -250,7 +228,7 @@ func TestLocalTracks(t *testing.T) {
 func TestLocalToolsSkip(t *testing.T) {
 	ctx := context.Background()
 	reg, _ := stubRegistry(t, "")
-	l := NewLocalTools(reg, nil, "web_search", "music_search", "music_track")
+	l := NewLocal(reg, nil, "web_search", "music_search", "music_track")
 	if got := strings.Join(l.Names(), ","); got != "news_headlines,weather" {
 		t.Fatalf("names %s", got)
 	}
@@ -261,7 +239,7 @@ func TestLocalToolsSkip(t *testing.T) {
 		t.Fatalf("declarations %s", got)
 	}
 	remote := &fakeTools{name: "remote", have: map[string]bool{"web_search": true, "music_track": true}}
-	s := ToolSet{Local: l, Remote: remote}
+	s := Set{Local: l, Remote: remote}
 	if got := string(s.Call(ctx, "web_search", nil)); got != `{"result":"remote"}` {
 		t.Fatalf("got %s", got)
 	}

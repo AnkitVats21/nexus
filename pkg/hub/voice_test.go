@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"nexus/pkg/hub/toolset"
+
 	"github.com/coder/websocket"
 )
 
@@ -152,7 +154,7 @@ func boardSetup() map[string]any {
 	}
 }
 
-func newVoiceHub(t *testing.T, g *fakeGemini, mcp *MCPClient) *httptest.Server {
+func newVoiceHub(t *testing.T, g *fakeGemini, mcp *toolset.MCPClient) *httptest.Server {
 	h := New(Config{Version: "test", Tokens: []string{testToken}, GeminiKey: "gemini-key",
 		GeminiURL: g.url(), MCP: mcp, VoiceLead: 100 * time.Millisecond})
 	srv := httptest.NewServer(h.Handler())
@@ -327,7 +329,7 @@ func TestVoiceMCPTools(t *testing.T) {
 		switch req.Method {
 		case "initialize":
 			w.Header().Set("Mcp-Session-Id", "s1")
-			result = map[string]any{"protocolVersion": mcpProtocolVersion}
+			result = map[string]any{"protocolVersion": "2024-11-05"}
 		case "tools/list":
 			result = map[string]any{"tools": []any{
 				map[string]any{"name": "get_news", "description": "News", "inputSchema": map[string]any{"type": "object"}},
@@ -344,7 +346,7 @@ func TestVoiceMCPTools(t *testing.T) {
 	defer mcpSrv.Close()
 
 	g := newFakeGemini(t)
-	mcp := NewMCPClient(mcpSrv.URL, "mcp-token", 0, nil)
+	mcp := toolset.NewMCPClient(mcpSrv.URL, "mcp-token", 0, nil)
 	if err := mcp.Refresh(ctx); err != nil {
 		t.Fatalf("mcp refresh: %v", err)
 	}

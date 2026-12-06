@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"nexus/pkg/hub/toolset"
+
 	"github.com/coder/websocket"
 )
 
@@ -430,7 +432,7 @@ func (v *voiceSession) sendToolResponse(gc *geminiConn, id string, result json.R
 }
 
 func (v *voiceSession) callMCP(gc *geminiConn, id, name string, args json.RawMessage) {
-	ctx, cancel := context.WithTimeout(context.Background(), mcpCallTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), toolset.CallTimeout)
 	defer cancel()
 	t0 := time.Now()
 	res := v.h.cfg.MCP.Call(ctx, name, args)

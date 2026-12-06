@@ -14,6 +14,7 @@ import (
 	"nexus/pkg/hub"
 	"nexus/pkg/hub/cache"
 	"nexus/pkg/hub/directory"
+	"nexus/pkg/hub/toolset"
 	"nexus/pkg/tools"
 	"os"
 	"os/signal"
@@ -42,7 +43,7 @@ func main() {
 	uplink := flag.String("uplink", "auto", "voice uplink format: auto|pcm|opus (default auto)")
 	mcpURL := flag.String("mcp-url", os.Getenv("NEXUS_MCP_URL"), "MCP server for voice tools (default $NEXUS_MCP_URL; empty = none)")
 	mcpTokenFile := flag.String("mcp-token-file", filepath.Join(home, ".config", "nexus", "mcp_token"), "MCP bearer token")
-	mcpMaxTools := flag.Int("mcp-max-tools", hub.DefaultMCPMaxTools, "most MCP tools offered to Gemini")
+	mcpMaxTools := flag.Int("mcp-max-tools", toolset.DefaultMaxTools, "most MCP tools offered to Gemini")
 	localTools := flag.Bool("local-tools", true,
 		"run nexus-mcp's tools (news, weather, web search, music lookups) in this process; the MCP server serves only the tools not run here")
 	musicAPI := flag.String("music-api", os.Getenv("NEXUS_MCP_MUSIC_API"),
@@ -107,13 +108,13 @@ func main() {
 	if geminiKey == "" {
 		log.Warn("No Gemini key: voice sessions stay on the board", "file", *geminiKeyFile)
 	}
-	var remote *hub.MCPClient
+	var remote *toolset.MCPClient
 	if *mcpURL != "" {
-		remote = hub.NewMCPClient(*mcpURL, readSecret(*mcpTokenFile), *mcpMaxTools, log)
+		remote = toolset.NewMCPClient(*mcpURL, readSecret(*mcpTokenFile), *mcpMaxTools, log)
 		remote.SetTokenFile(*mcpTokenFile)
 		remote.Start(context.Background())
 	}
-	var local *hub.LocalTools
+	var local *toolset.Local
 	if *localTools {
 		// The Gemini key is read from its file at call time, like the
 		// voice sessions' key. A tool whose config is missing is not run
@@ -123,15 +124,15 @@ func main() {
 			musicURL = *invidiousURL
 		}
 		reg := tools.NewDefaultRegistry(tools.Config{GeminiKeyFile: *geminiKeyFile, MusicURL: musicURL})
-		local = hub.NewLocalTools(reg, log, localSkip(geminiKey != "", musicURL != "")...)
-		log.Info("Local tools", "names", hub.JoinNames(local.Names()))
+		local = toolset.NewLocal(reg, log, localSkip(geminiKey != "", musicURL != "")...)
+		log.Info("Local tools", "names", toolset.JoinNames(local.Names()))
 	}
-	var mcp hub.Tools
+	var mcp toolset.Tools
 	switch {
 	case local != nil && remote != nil:
-		mcp = hub.ToolSet{Local: local, Remote: remote, MaxTools: *mcpMaxTools}
+		mcp = toolset.Set{Local: local, Remote: remote, MaxTools: *mcpMaxTools}
 	case local != nil:
-		mcp = hub.ToolSet{Local: local, MaxTools: *mcpMaxTools}
+		mcp = toolset.Set{Local: local, MaxTools: *mcpMaxTools}
 	case remote != nil:
 		mcp = remote
 	}
@@ -140,7 +141,7 @@ func main() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			log.Info("Remote tools", "names", hub.JoinNames(hub.RemoteOnlyNames(ctx, local, remote)))
+			log.Info("Remote tools", "names", toolset.JoinNames(toolset.RemoteOnlyNames(ctx, local, remote)))
 		}()
 	}
 

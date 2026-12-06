@@ -1,4 +1,4 @@
-package hub
+package toolset
 
 import (
 	"bufio"
@@ -19,10 +19,10 @@ import (
 
 // MCP limits, the same as the board's (main/services/mcp/McpUtil.cpp).
 const (
-	DefaultMCPMaxTools     = 32
+	DefaultMaxTools        = 32
 	mcpMaxDeclarationBytes = 24 << 10
 	mcpToolsMaxAge         = 10 * time.Minute
-	mcpCallTimeout         = 45 * time.Second
+	CallTimeout            = 45 * time.Second
 	mcpProtocolVersion     = "2024-11-05"
 	mcpAuthBackoff         = 30 * time.Minute
 )
@@ -67,7 +67,7 @@ type mcpTool struct {
 
 func NewMCPClient(url, token string, maxTools int, log *slog.Logger) *MCPClient {
 	if maxTools <= 0 {
-		maxTools = DefaultMCPMaxTools
+		maxTools = DefaultMaxTools
 	}
 	if log == nil {
 		log = slog.Default()
@@ -76,7 +76,7 @@ func NewMCPClient(url, token string, maxTools int, log *slog.Logger) *MCPClient 
 		url:         url,
 		token:       token,
 		maxTools:    maxTools,
-		http:        &http.Client{Timeout: mcpCallTimeout},
+		http:        &http.Client{Timeout: CallTimeout},
 		log:         log.With("component", "mcp"),
 		authBackoff: mcpAuthBackoff,
 		stop:        make(chan struct{}),

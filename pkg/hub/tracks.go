@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"nexus/pkg/hub/toolset"
 	"strings"
 	"time"
 )
@@ -47,13 +48,13 @@ type TrackSource interface {
 // on the remote server (MCPTracks) or in-process (LocalTracks).
 
 type MCPTracks struct {
-	C Tools
+	C toolset.Tools
 	// Label names the source in logs (default "mcp").
 	Label string
 }
 
 // LocalTracks looks songs up with the in-process music tools.
-func LocalTracks(t Tools) MCPTracks { return MCPTracks{C: t, Label: "local"} }
+func LocalTracks(t toolset.Tools) MCPTracks { return MCPTracks{C: t, Label: "local"} }
 
 func (s MCPTracks) Name() string {
 	if s.Label != "" {
