@@ -21,7 +21,7 @@ run-hub: build-hub
 
 build-stub:
 	@mkdir -p bin
-	go build -o $(STUB_NAME) ./cmd/nexus-stub
+	go build -o $(STUB_NAME) ./cmd/dev/nexus-stub
 
 # Orbit is in Rust (orbit/): the Pi's static ARM binary (needs zig).
 build-orbit-pi:

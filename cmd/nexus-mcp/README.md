@@ -73,7 +73,7 @@ The server reads these in `main.go` and passes them to the tools.
 go build -o nexus-mcp .
 
 # Build the verification CLI tool
-go build -o mcpcheck ./cmd/mcpcheck
+go build -o mcpcheck ./cmd/dev/mcpcheck
 ```
 
 ### Running Locally
@@ -95,7 +95,7 @@ go test -v ./...
 
 ## Testing with `mcpcheck`
 
-A standalone CLI tool `cmd/mcpcheck` is included for verifying server functionality:
+A standalone CLI tool `cmd/dev/mcpcheck` is included for verifying server functionality:
 
 ```bash
 # List available tools

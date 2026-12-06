@@ -16,10 +16,14 @@ nexus/
 │   ├── nexus-hub/              # Hub daemon: multi-device mesh coordinator & bridge
 │   ├── nexus-mcp/              # Standalone MCP server (HTTP/SSE)
 │   ├── nexus-pet/              # Coding agents' bridge to the hub's room tools (Pluto)
-│   ├── mcpcheck/               # CLI utility to verify MCP servers & list tools
-│   └── nexus-stub/             # Mock edge stub for hub testing
+│   └── dev/
+│       ├── mcpcheck/           # CLI utility to verify MCP servers & list tools
+│       └── nexus-stub/         # Mock edge stub for hub testing
 ├── pkg/
-│   ├── hub/                    # Hub core: edge sessions, audio relay, browser proxy
+│   ├── hub/                    # Hub core: edge sessions, voice, music, browser proxy
+│   │   ├── cache/              # On-disk WebM/Opus song cache
+│   │   ├── directory/          # Home hub directory & LAN announcer
+│   │   └── relay/              # SOCKS5-over-WebSocket home internet relay
 │   ├── protocol/               # Binary & JSON message protocol definitions
 │   ├── pluto/                  # Pluto agent bridge, shared parts
 │   └── tools/                  # Nexus MCP tool implementations & registry
@@ -54,7 +58,7 @@ go build -o bin/nexus-hub ./cmd/nexus-hub
 go build -o bin/nexus-mcp ./cmd/nexus-mcp
 
 # Build MCP verification tool
-go build -o bin/mcpcheck ./cmd/mcpcheck
+go build -o bin/mcpcheck ./cmd/dev/mcpcheck
 ```
 
 > **Known problem:** `make build-hub-pi` turns cgo off, so the hub fails to
