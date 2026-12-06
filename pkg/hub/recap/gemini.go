@@ -12,7 +12,7 @@ import (
 )
 
 // DefaultModel is the summariser's model: a cheap text model, not Live.
-const DefaultModel = "gemini-3.5-flash-lite"
+const DefaultModel = "gemini-3.8-flash"
 
 const geminiBase = "https://generativelanguage.googleapis.com/v1beta/models/"
 

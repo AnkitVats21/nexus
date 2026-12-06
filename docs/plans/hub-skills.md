@@ -182,7 +182,7 @@ memory only grows when the model calls the `memory` tool mid-conversation.
 
 Built with: the last 3 recaps from 7 days (labelled "about 3 hours ago",
 no time zone), transcripts kept 3 days, 50 recaps kept, summariser
-`gemini-3.5-flash-lite` (3.8 Flash Lite exists only as TTS). Sessions with
+`gemini-3.8-flash`. Sessions with
 fewer than 4 words from the user are not summarised. What tools did (list
 items, reminders, music) is not remembered.
 
