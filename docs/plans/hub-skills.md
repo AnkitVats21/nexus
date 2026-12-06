@@ -82,6 +82,12 @@ arguments: no raw HTTP from Gemini.
 Test that voice picks the same actions as with the separate tools before
 switching over (a flag, both sets side by side for a while).
 
+Built (`--grouped-tools`, `Config.GroupedTools`, `pkg/hub/grouped_tools.go`):
+`music` (`play`, `pause`, `resume`, `stop`, `next`, `previous`, `output`, `status`, `settings`),
+`device` (`volume`, `led`, `info`, `bluetooth_status`, `bluetooth_scan`, `bluetooth_connect`, `bluetooth_disconnect`), and
+`schedule` (`alarm`, `timer`, `reminder`, `list`, `cancel`, `stop_ringing`, `snooze`, `heard`).
+Each group only offers actions whose underlying tool is available in the session, validates required arguments, decodes to the existing hub or board tool call path, and preserves the grouped tool name on Gemini's `functionResponse`. (`skill_help`/`skill_run` deferred.)
+
 ### 3. Other MCP servers through nexus-mcp
 `nexus-mcp` (Lightsail, `https://nexus.ankitm.xyz/mcp`) becomes a gateway:
 besides its own tools it starts other MCP servers as stdio children and

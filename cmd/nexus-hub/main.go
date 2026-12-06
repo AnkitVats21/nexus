@@ -65,6 +65,7 @@ func main() {
 		"a hub token of the directory's hub")
 	announceLAN := flag.String("announce-lan-url", "", "this hub's LAN address to announce (default: http://<first LAN IPv4>:<port>/)")
 	hubName := flag.String("name", "", "this hub's name in the directory (default: the host name)")
+	groupedTools := flag.Bool("grouped-tools", false, "offer Gemini grouped music/device/schedule tools in hub mode instead of the separate ones (fewer tools)")
 	debug := flag.Bool("debug", false, "debug logging")
 	flag.Parse()
 
@@ -188,7 +189,7 @@ func main() {
 	}
 	h := hub.New(hub.Config{Version: version, Tokens: tokens, AgentTokens: agentTokens, WebDir: *webDir, Log: log,
 		GeminiKey: geminiKey, Uplink: *uplink, MCP: mcp, Tracks: tracks, Cache: musicCache, Memory: memory, BluetoothAPI: bt,
-		Directory: *serveDir, DirectoryAll: *directoryAll})
+		Directory: *serveDir, DirectoryAll: *directoryAll, GroupedTools: *groupedTools})
 	srv := &http.Server{Addr: *listen, Handler: h.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	ln, err := net.Listen("tcp", *listen)
