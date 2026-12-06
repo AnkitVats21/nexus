@@ -1,4 +1,4 @@
-package main
+package pet
 
 import (
 	"bufio"
@@ -11,24 +11,28 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
+
+// DefaultID is the default agent id when NEXUS_PET_ID and --id are unset.
+const DefaultID = "agent-claude"
 
 // The local socket: hooks (nexus-pet notify / status) reach the hub through
 // the running `nexus-pet mcp`, so a hook never opens a second connection
 // with the same id (which would replace the session's). One JSON line in,
 // one JSON line out.
 
-type localRequest struct {
-	Op    string `json:"op"` // notify, status, listen (stays open: one agentMessage per line)
+type LocalRequest struct {
+	Op    string `json:"op"` // notify, status, listen (stays open: one AgentMessage per line)
 	Text  string `json:"text,omitempty"`
 	Level string `json:"level,omitempty"`
 	Line  string `json:"line,omitempty"`
 	State string `json:"state,omitempty"`
 }
 
-type localReply struct {
+type LocalReply struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text,omitempty"`
 }
@@ -38,7 +42,7 @@ func dirExists(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-func socketPath(id string) string {
+func SocketPath(id string) string {
 	dir := os.Getenv("XDG_RUNTIME_DIR")
 	if dir == "" { // an agent may start its MCP servers with a bare environment (Codex)
 		if run := fmt.Sprintf("/run/user/%d", os.Getuid()); dirExists(run) {
@@ -55,32 +59,32 @@ func socketPath(id string) string {
 
 // listeners are the `nexus-pet listen` connections; a message from the user
 // goes to all of them, and counts as heard when one took it.
-type listeners struct {
+type Listeners struct {
 	mu    sync.Mutex
 	conns map[net.Conn]struct{}
 }
 
-func newListeners() *listeners { return &listeners{conns: map[net.Conn]struct{}{}} }
+func NewListeners() *Listeners { return &Listeners{conns: map[net.Conn]struct{}{}} }
 
-func (ls *listeners) add(c net.Conn) {
+func (ls *Listeners) add(c net.Conn) {
 	ls.mu.Lock()
 	ls.conns[c] = struct{}{}
 	ls.mu.Unlock()
 }
 
-func (ls *listeners) count() int {
+func (ls *Listeners) count() int {
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 	return len(ls.conns)
 }
 
-func (ls *listeners) remove(c net.Conn) {
+func (ls *Listeners) remove(c net.Conn) {
 	ls.mu.Lock()
 	delete(ls.conns, c)
 	ls.mu.Unlock()
 }
 
-func (ls *listeners) deliver(m agentMessage) bool {
+func (ls *Listeners) Deliver(m AgentMessage) bool {
 	data, _ := json.Marshal(m)
 	data = append(data, '\n')
 	ls.mu.Lock()
@@ -98,9 +102,9 @@ func (ls *listeners) deliver(m agentMessage) bool {
 	return took
 }
 
-// serveLocal listens on the socket until ctx ends. A newer session with the
+// ServeLocal listens on the socket until ctx ends. A newer session with the
 // same id takes the socket over, as it takes over the hub connection.
-func serveLocal(ctx context.Context, path string, link *hubLink, ls *listeners, log *slog.Logger) error {
+func ServeLocal(ctx context.Context, path string, link *HubLink, ls *Listeners, log *slog.Logger) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -126,7 +130,7 @@ func serveLocal(ctx context.Context, path string, link *hubLink, ls *listeners, 
 	}
 }
 
-func handleLocal(ctx context.Context, c net.Conn, link *hubLink, ls *listeners, log *slog.Logger) {
+func handleLocal(ctx context.Context, c net.Conn, link *HubLink, ls *Listeners, log *slog.Logger) {
 	defer c.Close()
 	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	r := bufio.NewReader(c)
@@ -134,8 +138,8 @@ func handleLocal(ctx context.Context, c net.Conn, link *hubLink, ls *listeners, 
 	if err != nil && len(line) == 0 {
 		return
 	}
-	var req localRequest
-	reply := localReply{}
+	var req LocalRequest
+	reply := LocalReply{}
 	if json.Unmarshal(line, &req) == nil && req.Op == "listen" {
 		// Held open until the listener goes away (its read ends).
 		_ = c.SetReadDeadline(time.Time{})
@@ -157,7 +161,7 @@ func handleLocal(ctx context.Context, c net.Conn, link *hubLink, ls *listeners, 
 	_, _ = c.Write(append(data, '\n'))
 }
 
-func runLocal(ctx context.Context, link *hubLink, req localRequest) localReply {
+func runLocal(ctx context.Context, link *HubLink, req LocalRequest) LocalReply {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	switch req.Op {
@@ -165,53 +169,53 @@ func runLocal(ctx context.Context, link *hubLink, req localRequest) localReply {
 		args, _ := json.Marshal(map[string]any{"text": req.Text, "level": req.Level})
 		raw, err := link.callRoom(ctx, "notify", args)
 		if err != nil {
-			return localReply{Text: err.Error()}
+			return LocalReply{Text: err.Error()}
 		}
 		text, ok := resultText(raw)
-		return localReply{OK: ok, Text: text}
+		return LocalReply{OK: ok, Text: text}
 	case "status":
-		if link.direct != nil {
-			_ = link.direct.SetStatus(req.Line, req.State)
+		if link.Direct != nil {
+			_ = link.Direct.SetStatus(req.Line, req.State)
 		}
 		if err := link.status(ctx, req.Line, req.State); err != nil {
-			if errors.Is(err, errNoHub) && link.direct != nil {
-				return localReply{OK: true, Text: "kept here (no hub)"}
+			if errors.Is(err, errNoHub) && link.Direct != nil {
+				return LocalReply{OK: true, Text: "kept here (no hub)"}
 			}
-			return localReply{Text: err.Error()}
+			return LocalReply{Text: err.Error()}
 		}
-		return localReply{OK: true}
+		return LocalReply{OK: true}
 	}
-	return localReply{Text: "unknown op " + req.Op}
+	return LocalReply{Text: "unknown op " + req.Op}
 }
 
-// askLocal sends one request to the running `nexus-pet mcp`.
-func askLocal(path string, req localRequest) (localReply, error) {
+// AskLocal sends one request to the running `nexus-pet mcp`.
+func AskLocal(path string, req LocalRequest) (LocalReply, error) {
 	c, err := net.DialTimeout("unix", path, 2*time.Second)
 	if err != nil {
-		return localReply{}, errors.New("no nexus-pet mcp running for this agent (" + path + ")")
+		return LocalReply{}, errors.New("no nexus-pet mcp running for this agent (" + path + ")")
 	}
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(35 * time.Second))
 	data, _ := json.Marshal(req)
 	if _, err := c.Write(append(data, '\n')); err != nil {
-		return localReply{}, err
+		return LocalReply{}, err
 	}
 	line, err := bufio.NewReader(c).ReadBytes('\n')
 	if err != nil {
-		return localReply{}, err
+		return LocalReply{}, err
 	}
-	var reply localReply
+	var reply LocalReply
 	if err := json.Unmarshal(line, &reply); err != nil {
-		return localReply{}, err
+		return LocalReply{}, err
 	}
 	return reply, nil
 }
 
-// listen prints one line per message from the user until the process is
+// Listen prints one line per message from the user until the process is
 // stopped, so a watching session wakes on each. With no `nexus-pet mcp`
 // running (or after it restarts) it waits and tries again; only messages go
 // to stdout.
-func listen(ctx context.Context, path string, out io.Writer, errOut io.Writer) {
+func Listen(ctx context.Context, path string, out io.Writer, errOut io.Writer) {
 	warned := false
 	for ctx.Err() == nil {
 		c, err := net.DialTimeout("unix", path, 2*time.Second)
@@ -229,7 +233,7 @@ func listen(ctx context.Context, path string, out io.Writer, errOut io.Writer) {
 		}
 		warned = false
 		go func() { <-ctx.Done(); c.Close() }()
-		data, _ := json.Marshal(localRequest{Op: "listen"})
+		data, _ := json.Marshal(LocalRequest{Op: "listen"})
 		if _, err := c.Write(append(data, '\n')); err == nil {
 			r := bufio.NewReader(c)
 			for {
@@ -237,7 +241,7 @@ func listen(ctx context.Context, path string, out io.Writer, errOut io.Writer) {
 				if err != nil {
 					break
 				}
-				var m agentMessage
+				var m AgentMessage
 				if json.Unmarshal(line, &m) == nil {
 					fmt.Fprintln(out, formatMessage(m))
 				}
@@ -248,10 +252,23 @@ func listen(ctx context.Context, path string, out io.Writer, errOut io.Writer) {
 }
 
 // formatMessage is the line the session reads.
-func formatMessage(m agentMessage) string {
+func formatMessage(m AgentMessage) string {
 	s := "[Pluto] Message from the user, by voice through the board: " + m.Text
 	if m.Verbatim {
 		s += " (dictated: take it exactly)"
 	}
 	return s
+}
+
+// DropEventJSON leaves out a JSON event an agent appends to the command
+// (Codex's notify program gets {"type":"agent-turn-complete",...}).
+func DropEventJSON(args []string) []string {
+	var out []string
+	for _, a := range args {
+		if t := strings.TrimSpace(a); strings.HasPrefix(t, "{") && json.Valid([]byte(t)) {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }

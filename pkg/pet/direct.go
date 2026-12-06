@@ -1,4 +1,6 @@
-package main
+// Package pet connects a coding agent (Claude Code, Codex, agy) to the Nexus
+// board through nexus-hub, or directly to the board when no hub is present.
+package pet
 
 import (
 	"context"
@@ -20,7 +22,7 @@ import (
 // uses (pkg/pluto). It also keeps the agent's status here, for the board's
 // Gemini (agent_status over nexus-pet's HTTP MCP, serve.go).
 
-type directRoom struct {
+type DirectRoom struct {
 	boardURL string // --board; empty: find the board over mDNS (_nexus._tcp)
 	name     string
 
@@ -33,16 +35,16 @@ type directRoom struct {
 	startedAt time.Time
 }
 
-func newDirectRoom(boardURL, name string) *directRoom {
-	return &directRoom{boardURL: boardURL, name: name, state: "idle", since: time.Now(), startedAt: time.Now()}
+func NewDirectRoom(boardURL, name string) *DirectRoom {
+	return &DirectRoom{boardURL: boardURL, name: name, state: "idle", since: time.Now(), startedAt: time.Now()}
 }
 
-var _ pluto.Room = (*directRoom)(nil)
+var _ pluto.Room = (*DirectRoom)(nil)
 
 // boardLookupEvery limits mDNS lookups after a failed one.
 const boardLookupEvery = 15 * time.Second
 
-func (d *directRoom) Board() (*url.URL, error) {
+func (d *DirectRoom) Board() (*url.URL, error) {
 	d.mu.Lock()
 	if d.base != nil {
 		defer d.mu.Unlock()
@@ -78,7 +80,7 @@ func (d *directRoom) Board() (*url.URL, error) {
 
 // forgetBoard drops the cached address after a failed request, so the next
 // call looks again (the board may have a new IP).
-func (d *directRoom) forgetBoard() {
+func (d *DirectRoom) forgetBoard() {
 	d.mu.Lock()
 	if d.boardURL == "" {
 		d.base = nil
@@ -86,9 +88,9 @@ func (d *directRoom) forgetBoard() {
 	d.mu.Unlock()
 }
 
-func (d *directRoom) Source() string { return d.name }
+func (d *DirectRoom) Source() string { return d.name }
 
-func (d *directRoom) SetStatus(line, state string) error {
+func (d *DirectRoom) SetStatus(line, state string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if line != "" {
@@ -103,7 +105,7 @@ func (d *directRoom) SetStatus(line, state string) error {
 	return nil
 }
 
-func (d *directRoom) status() (line, state string, since time.Time) {
+func (d *DirectRoom) status() (line, state string, since time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.line, d.state, d.since
@@ -111,7 +113,7 @@ func (d *directRoom) status() (line, state string, since time.Time) {
 
 // call runs a room tool against the board; the result is MCP-shaped JSON,
 // like the hub's agent_result.
-func (d *directRoom) call(ctx context.Context, tool string, args json.RawMessage) json.RawMessage {
+func (d *DirectRoom) call(ctx context.Context, tool string, args json.RawMessage) json.RawMessage {
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
@@ -134,11 +136,11 @@ func isBoardUnreachable(text string) bool {
 	return len(text) >= len(prefix) && text[:len(prefix)] == prefix
 }
 
-// localTools is the room tool list without a hub: the shared table.
-func localTools() []roomTool {
-	var out []roomTool
+// LocalTools is the room tool list without a hub: the shared table.
+func LocalTools() []RoomTool {
+	var out []RoomTool
 	for _, t := range pluto.Tools {
-		out = append(out, roomTool{Name: t.Name, Description: t.Description, InputSchema: t.Schema, Risk: string(t.Risk)})
+		out = append(out, RoomTool{Name: t.Name, Description: t.Description, InputSchema: t.Schema, Risk: string(t.Risk)})
 	}
 	return out
 }

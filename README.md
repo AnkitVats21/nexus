@@ -21,9 +21,12 @@ nexus/
 │       └── nexus-stub/         # Mock edge stub for hub testing
 ├── pkg/
 │   ├── hub/                    # Hub core: edge sessions, voice, music, browser proxy
+│   │   ├── bluetooth/          # Bluetooth speaker voice tool (Orbit API client)
 │   │   ├── cache/              # On-disk WebM/Opus song cache
 │   │   ├── directory/          # Home hub directory & LAN announcer
-│   │   └── relay/              # SOCKS5-over-WebSocket home internet relay
+│   │   ├── relay/              # SOCKS5-over-WebSocket home internet relay
+│   │   └── toolset/            # Voice & music tool routing (local + remote MCP)
+│   ├── pet/                    # nexus-pet core: hub link, MCP bridge, local socket, tmux
 │   ├── protocol/               # Binary & JSON message protocol definitions
 │   ├── pluto/                  # Pluto agent bridge, shared parts
 │   └── tools/                  # Nexus MCP tool implementations & registry

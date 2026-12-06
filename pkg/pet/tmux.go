@@ -1,4 +1,4 @@
-package main
+package pet
 
 import (
 	"errors"
@@ -24,10 +24,10 @@ var tmuxRun = func(args ...string) ([]byte, error) {
 // fast burst as a paste (Codex does) submits instead of adding a newline.
 var typePause = 300 * time.Millisecond
 
-// findPane is the tmux pane this process runs in: $TMUX_PANE, or (when the
+// FindPane is the tmux pane this process runs in: $TMUX_PANE, or (when the
 // agent strips the environment of its MCP servers, as Codex does) the pane
 // whose shell is one of our ancestors.
-func findPane() (string, error) {
+func FindPane() (string, error) {
 	if p := os.Getenv("TMUX_PANE"); p != "" {
 		return p, nil
 	}
@@ -72,7 +72,7 @@ func parentPID(pid int) int {
 }
 
 // typeIntoPane types the message line into the pane and submits it.
-func typeIntoPane(pane string, m agentMessage) error {
+func typeIntoPane(pane string, m AgentMessage) error {
 	line := strings.Join(strings.Fields(formatMessage(m)), " ") // one line, no control characters
 	if _, err := tmuxRun("send-keys", "-t", pane, "-l", line); err != nil {
 		return fmt.Errorf("tmux send-keys: %w", err)
@@ -84,11 +84,11 @@ func typeIntoPane(pane string, m agentMessage) error {
 	return nil
 }
 
-// listenOrType gives a message to the listeners, or types it into the pane
+// ListenOrType gives a message to the listeners, or types it into the pane
 // when none took it.
-func listenOrType(ls *listeners, pane string, log *slog.Logger) func(agentMessage) bool {
-	return func(m agentMessage) bool {
-		if ls.deliver(m) {
+func ListenOrType(ls *Listeners, pane string, log *slog.Logger) func(AgentMessage) bool {
+	return func(m AgentMessage) bool {
+		if ls.Deliver(m) {
 			return true
 		}
 		if err := typeIntoPane(pane, m); err != nil {
@@ -99,9 +99,9 @@ func listenOrType(ls *listeners, pane string, log *slog.Logger) func(agentMessag
 	}
 }
 
-// pressEscape interrupts the agent's turn in its pane (Claude Code, Codex and
+// PressEscape interrupts the agent's turn in its pane (Claude Code, Codex and
 // agy all stop on Escape).
-func pressEscape(pane string) error {
+func PressEscape(pane string) error {
 	_, err := tmuxRun("send-keys", "-t", pane, "Escape")
 	return err
 }

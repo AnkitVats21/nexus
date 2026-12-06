@@ -1,4 +1,4 @@
-package main
+package pet
 
 import (
 	"context"
@@ -14,8 +14,8 @@ import (
 // call goes to the hub as agent_call. The tool list follows the hub: after
 // a reconnect, tools the hub no longer lists are removed (tools/list_changed).
 
-// instructionsFor is what the MCP server tells the agent at the start.
-func instructionsFor(deliver, name string) string {
+// Instructions is what the MCP server tells the agent at the start.
+func Instructions(deliver, name string) string {
 	hear := "- The user can also talk to you by voice through the board. To hear them, run `nexus-pet listen` as a watched background command at the start of the session: in Claude Code, with the Monitor tool (timeout_ms 1800000), and start it again each time the monitor expires. Each line it prints is a message from the user; act on it as a request from them."
 	if deliver == "tmux" {
 		hear = "- The user can also talk to you by voice through the board. Their voice messages are typed into this session for you, as a line starting with \"[Pluto] Message from the user, by voice through the board:\"; act on it as a request from them, as if they had typed it."
@@ -28,24 +28,29 @@ func instructionsFor(deliver, name string) string {
 - Speech is for someone across the room: plain sentences, no code, paths or markdown.`
 }
 
-type mcpBridge struct {
+type MCPBridge struct {
 	server *mcp.Server
-	link   *hubLink
+	link   *HubLink
 	log    *slog.Logger
 
 	mu    sync.Mutex
 	names map[string]bool
 }
 
-func newMCPBridge(link *hubLink, version, instructions string, log *slog.Logger) *mcpBridge {
-	b := &mcpBridge{link: link, log: log, names: map[string]bool{}}
+func NewMCPBridge(link *HubLink, version, instructions string, log *slog.Logger) *MCPBridge {
+	b := &MCPBridge{link: link, log: log, names: map[string]bool{}}
 	b.server = mcp.NewServer(&mcp.Implementation{Name: "nexus-pet", Version: version},
 		&mcp.ServerOptions{Instructions: instructions})
-	link.onTools = b.setTools
+	link.onTools = b.SetTools
 	return b
 }
 
-func (b *mcpBridge) setTools(tools []roomTool) {
+// Run serves the MCP bridge over stdio until ctx ends.
+func (b *MCPBridge) Run(ctx context.Context) error {
+	return b.server.Run(ctx, &mcp.StdioTransport{})
+}
+
+func (b *MCPBridge) SetTools(tools []RoomTool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	next := map[string]bool{}
@@ -76,7 +81,7 @@ func (b *mcpBridge) setTools(tools []roomTool) {
 	b.names = next
 }
 
-func (b *mcpBridge) call(ctx context.Context, tool string, args json.RawMessage) *mcp.CallToolResult {
+func (b *MCPBridge) call(ctx context.Context, tool string, args json.RawMessage) *mcp.CallToolResult {
 	raw, err := b.link.callRoom(ctx, tool, args)
 	if err != nil {
 		return errorResult(err.Error())
@@ -91,8 +96,8 @@ func (b *mcpBridge) call(ctx context.Context, tool string, args json.RawMessage)
 
 // callRoom runs a room tool on the hub, or, with no hub, against the board.
 // set_status is also kept here, for agent_status over nexus-pet's own MCP.
-func (link *hubLink) callRoom(ctx context.Context, tool string, args json.RawMessage) (json.RawMessage, error) {
-	direct := link.direct
+func (link *HubLink) callRoom(ctx context.Context, tool string, args json.RawMessage) (json.RawMessage, error) {
+	direct := link.Direct
 	if direct != nil && tool == "set_status" {
 		var p struct{ Line, State string }
 		if json.Unmarshal(args, &p) == nil {

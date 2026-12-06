@@ -1,4 +1,4 @@
-package main
+package pet
 
 import (
 	"context"
@@ -23,17 +23,22 @@ import (
 // board adds as its agent_mcp_url (Bearer: the agent token). With the hub up
 // the hub declares its own and drops these (the board may still list them).
 
-type petServer struct {
-	name    string
-	token   string
-	deliver func(agentMessage) bool
-	stop    func() bool // nil: can't interrupt
-	room    *directRoom
+type Server struct {
+	Name    string
+	Token   string
+	Version string
+	Deliver func(AgentMessage) bool
+	Stop    func() bool // nil: can't interrupt
+	Room    *DirectRoom
 	seq     atomic.Uint64
 }
 
-func (p *petServer) handler() http.Handler {
-	server := mcp.NewServer(&mcp.Implementation{Name: "nexus-pet", Version: version}, nil)
+func (p *Server) handler() http.Handler {
+	v := p.Version
+	if v == "" {
+		v = "dev"
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: "nexus-pet", Version: v}, nil)
 	server.AddTool(&mcp.Tool{Name: pluto.TellAgentName, Description: pluto.TellAgentDescription, InputSchema: pluto.TellAgentSchema},
 		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return jsonResult(p.tellAgent(req.Params.Arguments)), nil
@@ -51,7 +56,7 @@ func (p *petServer) handler() http.Handler {
 	mux := http.NewServeMux()
 	authed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if p.token == "" || subtle.ConstantTimeCompare([]byte(got), []byte(p.token)) != 1 {
+		if p.Token == "" || subtle.ConstantTimeCompare([]byte(got), []byte(p.Token)) != 1 {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -67,48 +72,48 @@ func jsonResult(v map[string]any) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
 }
 
-func (p *petServer) tellAgent(args json.RawMessage) map[string]any {
+func (p *Server) tellAgent(args json.RawMessage) map[string]any {
 	var a pluto.TellAgentArgs
 	_ = json.Unmarshal(args, &a)
 	if strings.TrimSpace(a.Text) == "" {
 		return map[string]any{"status": "error", "detail": "text is empty"}
 	}
-	if n := strings.TrimSpace(a.Agent); n != "" && !strings.EqualFold(n, p.name) {
-		return map[string]any{"status": "error", "detail": "only " + p.name + " is reachable from here, not " + n}
+	if n := strings.TrimSpace(a.Agent); n != "" && !strings.EqualFold(n, p.Name) {
+		return map[string]any{"status": "error", "detail": "only " + p.Name + " is reachable from here, not " + n}
 	}
 	id := "d" + strconv.FormatUint(p.seq.Add(1), 10)
-	if p.deliver(agentMessage{ID: id, Text: a.Text, Verbatim: a.Verbatim}) {
-		return map[string]any{"status": "delivered", "agent": p.name}
+	if p.Deliver(AgentMessage{ID: id, Text: a.Text, Verbatim: a.Verbatim}) {
+		return map[string]any{"status": "delivered", "agent": p.Name}
 	}
-	return map[string]any{"status": "not_listening", "agent": p.name,
-		"detail": p.name + " is online, but its session is not taking messages (no nexus-pet listen running, and no tmux pane to type into)"}
+	return map[string]any{"status": "not_listening", "agent": p.Name,
+		"detail": p.Name + " is online, but its session is not taking messages (no nexus-pet listen running, and no tmux pane to type into)"}
 }
 
-func (p *petServer) stopAgent(args json.RawMessage) map[string]any {
+func (p *Server) stopAgent(args json.RawMessage) map[string]any {
 	var a struct {
 		Agent string `json:"agent"`
 	}
 	_ = json.Unmarshal(args, &a)
-	if n := strings.TrimSpace(a.Agent); n != "" && !strings.EqualFold(n, p.name) {
-		return map[string]any{"status": "error", "detail": "only " + p.name + " is reachable from here, not " + n}
+	if n := strings.TrimSpace(a.Agent); n != "" && !strings.EqualFold(n, p.Name) {
+		return map[string]any{"status": "error", "detail": "only " + p.Name + " is reachable from here, not " + n}
 	}
-	if p.stop == nil || !p.stop() {
-		return map[string]any{"status": "cannot_interrupt", "agent": p.name,
-			"detail": p.name + "'s session doesn't run in tmux, so it can't be interrupted from here"}
+	if p.Stop == nil || !p.Stop() {
+		return map[string]any{"status": "cannot_interrupt", "agent": p.Name,
+			"detail": p.Name + "'s session doesn't run in tmux, so it can't be interrupted from here"}
 	}
-	return map[string]any{"status": "stopping", "agent": p.name}
+	return map[string]any{"status": "stopping", "agent": p.Name}
 }
 
-func (p *petServer) agentStatus(args json.RawMessage) map[string]any {
+func (p *Server) agentStatus(args json.RawMessage) map[string]any {
 	var a struct {
 		Agent string `json:"agent"`
 	}
 	_ = json.Unmarshal(args, &a)
-	if n := strings.TrimSpace(a.Agent); n != "" && !strings.EqualFold(n, p.name) {
-		return map[string]any{"status": "error", "detail": "only " + p.name + " is reachable from here, not " + n}
+	if n := strings.TrimSpace(a.Agent); n != "" && !strings.EqualFold(n, p.Name) {
+		return map[string]any{"status": "error", "detail": "only " + p.Name + " is reachable from here, not " + n}
 	}
-	line, state, since := p.room.status()
-	out := map[string]any{"agent": p.name, "online": true, "state": state, "state_since": agoText(time.Since(since))}
+	line, state, since := p.Room.status()
+	out := map[string]any{"agent": p.Name, "online": true, "state": state, "state_since": agoText(time.Since(since))}
 	if line != "" {
 		out["doing"] = line
 	}
@@ -127,10 +132,10 @@ func agoText(d time.Duration) string {
 	return strconv.Itoa(int(d.Hours())) + " hours ago"
 }
 
-// serveHTTP serves until ctx ends. When the address is taken (another
+// ServeHTTP serves until ctx ends. When the address is taken (another
 // session of this agent serves it), it tries again every 10 s, so the next
 // session takes over when that one exits.
-func (p *petServer) serveHTTP(ctx context.Context, addr string, log *slog.Logger) {
+func (p *Server) ServeHTTP(ctx context.Context, addr string, log *slog.Logger) {
 	srv := &http.Server{Handler: p.handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	warned := false

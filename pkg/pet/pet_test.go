@@ -1,4 +1,4 @@
-package main
+package pet
 
 import (
 	"context"
@@ -23,7 +23,7 @@ import (
 // agent_result for every agent_call, and it records what it got.
 type fakeHub struct {
 	t     *testing.T
-	tools []roomTool
+	tools []RoomTool
 	mu    sync.Mutex
 	hello map[string]any
 	calls []map[string]any
@@ -83,34 +83,34 @@ func (f *fakeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func startPet(t *testing.T, f *fakeHub) (*hubLink, *mcpBridge, context.Context) {
+func startPet(t *testing.T, f *fakeHub) (*HubLink, *MCPBridge, context.Context) {
 	link, bridge, ctx, _ := startPetListening(t, f)
 	return link, bridge, ctx
 }
 
-func startPetListening(t *testing.T, f *fakeHub) (*hubLink, *mcpBridge, context.Context, *listeners) {
+func startPetListening(t *testing.T, f *fakeHub) (*HubLink, *MCPBridge, context.Context, *Listeners) {
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	link := newHubLink(linkConfig{HubURL: "ws" + strings.TrimPrefix(srv.URL, "http") + edgePath,
+	link := NewHubLink(LinkConfig{HubURL: "ws" + strings.TrimPrefix(srv.URL, "http") + edgePath,
 		ID: "agent-test", Name: "Claude", App: "claude-code", Interrupt: "none", Token: "tok", Version: "test"}, log)
-	bridge := newMCPBridge(link, "test", instructionsFor("listen", "Claude"), log)
-	ls := newListeners()
-	link.onMessage = ls.deliver
-	go link.run(ctx)
-	if !link.waitReady(5 * time.Second) {
+	bridge := NewMCPBridge(link, "test", Instructions("listen", "Claude"), log)
+	ls := NewListeners()
+	link.OnMessage = ls.Deliver
+	go link.Run(ctx)
+	if !link.WaitReady(5 * time.Second) {
 		t.Fatal("no welcome")
 	}
 	return link, bridge, ctx, ls
 }
 
-var notifyTool = roomTool{Name: "notify", Description: "Say something on the board", Risk: "read",
+var notifyTool = RoomTool{Name: "notify", Description: "Say something on the board", Risk: "read",
 	InputSchema: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`)}
 
 func TestHelloAndTools(t *testing.T) {
-	f := &fakeHub{t: t, tools: []roomTool{notifyTool}}
+	f := &fakeHub{t: t, tools: []RoomTool{notifyTool}}
 	_, bridge, ctx := startPet(t, f)
 
 	f.mu.Lock()
@@ -149,9 +149,9 @@ func TestHelloAndTools(t *testing.T) {
 }
 
 func TestToolsFollowTheHub(t *testing.T) {
-	f := &fakeHub{t: t, tools: []roomTool{notifyTool, {Name: "set_status", Risk: "read"}}}
+	f := &fakeHub{t: t, tools: []RoomTool{notifyTool, {Name: "set_status", Risk: "read"}}}
 	_, bridge, _ := startPet(t, f)
-	bridge.setTools([]roomTool{notifyTool}) // a later welcome without set_status
+	bridge.SetTools([]RoomTool{notifyTool}) // a later welcome without set_status
 	bridge.mu.Lock()
 	defer bridge.mu.Unlock()
 	if !bridge.names["notify"] || bridge.names["set_status"] || len(bridge.names) != 1 {
@@ -160,21 +160,21 @@ func TestToolsFollowTheHub(t *testing.T) {
 }
 
 func TestCallWithoutHub(t *testing.T) {
-	link := newHubLink(linkConfig{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	link := NewHubLink(LinkConfig{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if _, err := link.call(context.Background(), "notify", nil); err != errNoHub {
 		t.Fatalf("err %v", err)
 	}
 }
 
 func TestLocalSocketForHooks(t *testing.T) {
-	f := &fakeHub{t: t, tools: []roomTool{notifyTool}}
+	f := &fakeHub{t: t, tools: []RoomTool{notifyTool}}
 	link, _, ctx := startPet(t, f)
 	path := filepath.Join(t.TempDir(), "agent-test.sock")
-	go serveLocal(ctx, path, link, newListeners(), slog.New(slog.NewTextHandler(io.Discard, nil))) // no listeners here
-	var reply localReply
+	go ServeLocal(ctx, path, link, NewListeners(), slog.New(slog.NewTextHandler(io.Discard, nil))) // no listeners here
+	var reply LocalReply
 	var err error
 	for i := 0; i < 50; i++ { // the listener starts in a goroutine
-		if reply, err = askLocal(path, localRequest{Op: "notify", Text: "Claude needs you", Level: "needs_answer"}); err == nil {
+		if reply, err = AskLocal(path, LocalRequest{Op: "notify", Text: "Claude needs you", Level: "needs_answer"}); err == nil {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -182,7 +182,7 @@ func TestLocalSocketForHooks(t *testing.T) {
 	if err != nil || !reply.OK || !strings.Contains(reply.Text, `"level":"needs_answer"`) {
 		t.Fatalf("notify reply %+v err %v", reply, err)
 	}
-	if reply, err = askLocal(path, localRequest{Op: "status", Line: "Running tests", State: "working"}); err != nil || !reply.OK {
+	if reply, err = AskLocal(path, LocalRequest{Op: "status", Line: "Running tests", State: "working"}); err != nil || !reply.OK {
 		t.Fatalf("status reply %+v err %v", reply, err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -191,7 +191,7 @@ func TestLocalSocketForHooks(t *testing.T) {
 	if len(f.stats) != 1 || f.stats[0]["line"] != "Running tests" || f.stats[0]["state"] != "working" {
 		t.Fatalf("status messages %v", f.stats)
 	}
-	if _, err := askLocal(filepath.Join(t.TempDir(), "none.sock"), localRequest{Op: "status"}); err == nil {
+	if _, err := AskLocal(filepath.Join(t.TempDir(), "none.sock"), LocalRequest{Op: "status"}); err == nil {
 		t.Fatal("expected an error with no mcp running")
 	}
 }
@@ -226,10 +226,10 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 func TestMessageReachesListener(t *testing.T) {
-	f := &fakeHub{t: t, tools: []roomTool{notifyTool}, push: make(chan []byte, 4)}
+	f := &fakeHub{t: t, tools: []RoomTool{notifyTool}, push: make(chan []byte, 4)}
 	link, _, ctx, ls := startPetListening(t, f)
 	path := filepath.Join(t.TempDir(), "agent-test.sock")
-	go serveLocal(ctx, path, link, ls, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	go ServeLocal(ctx, path, link, ls, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	ackCount := func() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.acks) }
 
@@ -240,7 +240,7 @@ func TestMessageReachesListener(t *testing.T) {
 	out := &syncBuffer{}
 	lctx, stopListen := context.WithCancel(ctx)
 	defer stopListen()
-	go listen(lctx, path, out, io.Discard)
+	go Listen(lctx, path, out, io.Discard)
 	waitFor(t, "the listener", func() bool { return ls.count() == 1 })
 
 	f.push <- []byte(`{"type":"agent_message","id":"m2","text":"Check why the dashboard build is slow"}`)
@@ -268,7 +268,7 @@ func TestTypeIntoPane(t *testing.T) {
 	typePause = 0
 	t.Cleanup(func() { tmuxRun, typePause = oldRun, oldPause })
 
-	if err := typeIntoPane("%7", agentMessage{ID: "m1", Text: "Check the build\nthen push"}); err != nil {
+	if err := typeIntoPane("%7", AgentMessage{ID: "m1", Text: "Check the build\nthen push"}); err != nil {
 		t.Fatal(err)
 	}
 	want := `[Pluto] Message from the user, by voice through the board: Check the build then push`
@@ -288,11 +288,11 @@ func TestFindPaneFromAncestors(t *testing.T) {
 	tmuxRun = func(args ...string) ([]byte, error) {
 		return []byte("99999999 %1\n" + strconv.Itoa(gp) + " %42\n"), nil
 	}
-	if p, err := findPane(); err != nil || p != "%42" {
+	if p, err := FindPane(); err != nil || p != "%42" {
 		t.Fatalf("pane %q err %v", p, err)
 	}
 	t.Setenv("TMUX_PANE", "%3")
-	if p, _ := findPane(); p != "%3" {
+	if p, _ := FindPane(); p != "%3" {
 		t.Fatalf("pane %q, want $TMUX_PANE", p)
 	}
 }
@@ -310,18 +310,18 @@ func TestListenOrTypeFallsBackToThePane(t *testing.T) {
 	}
 	typePause = 0
 	t.Cleanup(func() { tmuxRun, typePause = oldRun, oldPause })
-	deliver := listenOrType(newListeners(), "%7", slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if !deliver(agentMessage{ID: "m1", Text: "hi"}) || typed != 2 {
+	deliver := ListenOrType(NewListeners(), "%7", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if !deliver(AgentMessage{ID: "m1", Text: "hi"}) || typed != 2 {
 		t.Fatalf("no listener: typed %d calls", typed)
 	}
 	fail = true
-	if deliver(agentMessage{ID: "m2", Text: "hi"}) {
+	if deliver(AgentMessage{ID: "m2", Text: "hi"}) {
 		t.Fatal("a failed send-keys counted as delivered")
 	}
 }
 
 func TestDropEventJSON(t *testing.T) {
-	got := dropEventJSON([]string{"Tests", `{"type":"agent-turn-complete","last-assistant-message":"OK"}`, "pass", "{not json"})
+	got := DropEventJSON([]string{"Tests", `{"type":"agent-turn-complete","last-assistant-message":"OK"}`, "pass", "{not json"})
 	if strings.Join(got, " ") != "Tests pass {not json" {
 		t.Fatalf("%q", got)
 	}

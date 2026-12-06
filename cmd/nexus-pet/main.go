@@ -1,4 +1,3 @@
-// nexus-pet connects a coding agent (Claude Code first) to the Nexus board
 // through nexus-hub: the agent gets the hub's room tools over MCP, and its
 // hooks can make the board speak. Design: "Pluto — design" (Obsidian,
 // Nexus/), section 5.
@@ -13,18 +12,16 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
+	"nexus/pkg/pet"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 var version = "dev"
@@ -64,13 +61,11 @@ func usage() {
 `)
 }
 
-const defaultID = "agent-claude"
-
 func runMCP(args []string) int {
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
 	home, _ := os.UserHomeDir()
 	hub := fs.String("hub", os.Getenv("NEXUS_PET_HUB"), "hub edge URL (default: find the hub over mDNS)")
-	id := fs.String("id", envOr("NEXUS_PET_ID", defaultID), "agent id; a second session with the same id replaces the first")
+	id := fs.String("id", envOr("NEXUS_PET_ID", pet.DefaultID), "agent id; a second session with the same id replaces the first")
 	name := fs.String("name", envOr("NEXUS_PET_NAME", "Claude"), "the name the board and Gemini use")
 	app := fs.String("app", envOr("NEXUS_PET_APP", "claude-code"), "the agent app (claude-code, codex, agy, ...)")
 	deliver := fs.String("deliver", envOr("NEXUS_PET_DELIVER", "listen"),
@@ -98,7 +93,7 @@ func runMCP(args []string) int {
 		return 2
 	}
 	interrupt := "none"
-	pane, paneErr := findPane()
+	pane, paneErr := pet.FindPane()
 	if paneErr == nil {
 		interrupt = "tmux"
 	}
@@ -109,17 +104,17 @@ func runMCP(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	link := newHubLink(linkConfig{
+	link := pet.NewHubLink(pet.LinkConfig{
 		HubURL: *hub, ID: *id, Name: *name, App: *app, Interrupt: interrupt,
 		Token: strings.TrimSpace(string(token)), Version: version,
 	}, log)
-	link.direct = newDirectRoom(*board, *name)
-	bridge := newMCPBridge(link, version, instructionsFor(*deliver, *name), log)
-	ls := newListeners()
-	link.onMessage = ls.deliver // before the link runs
+	link.Direct = pet.NewDirectRoom(*board, *name)
+	bridge := pet.NewMCPBridge(link, version, pet.Instructions(*deliver, *name), log)
+	ls := pet.NewListeners()
+	link.OnMessage = ls.Deliver // before the link runs
 	if paneErr == nil {
-		link.onStop = func() bool {
-			if err := pressEscape(pane); err != nil {
+		link.OnStop = func() bool {
+			if err := pet.PressEscape(pane); err != nil {
 				log.Warn("Interrupting the agent failed", "err", err)
 				return false
 			}
@@ -128,27 +123,27 @@ func runMCP(args []string) int {
 	}
 	if *deliver == "tmux" && paneErr == nil {
 		log.Info("Voice messages are typed into the agent's pane when no listener takes them", "pane", pane)
-		link.onMessage = listenOrType(ls, pane, log)
+		link.OnMessage = pet.ListenOrType(ls, pane, log)
 	}
-	go link.run(ctx)
+	go link.Run(ctx)
 	if *serve != "off" {
-		pet := &petServer{name: *name, token: strings.TrimSpace(string(token)), deliver: link.onMessage, stop: link.onStop, room: link.direct}
-		go pet.serveHTTP(ctx, *serve, log)
+		srv := &pet.Server{Name: *name, Token: strings.TrimSpace(string(token)), Version: version, Deliver: link.OnMessage, Stop: link.OnStop, Room: link.Direct}
+		go srv.ServeHTTP(ctx, *serve, log)
 	}
 	go func() {
-		if err := serveLocal(ctx, socketPath(*id), link, ls, log); err != nil {
+		if err := pet.ServeLocal(ctx, pet.SocketPath(*id), link, ls, log); err != nil {
 			log.Warn("Local socket not served; hooks can't reach the hub", "err", err)
 		}
 	}()
 
 	// List the hub's tools from the start when the hub answers quickly;
 	// otherwise they arrive later with tools/list_changed.
-	if !link.waitReady(5 * time.Second) {
+	if !link.WaitReady(5 * time.Second) {
 		// The same table as the hub's; its welcome replaces it later.
 		log.Warn("Hub not reached yet; room tools go straight to the board until it is")
-		bridge.setTools(localTools())
+		bridge.SetTools(pet.LocalTools())
 	}
-	if err := bridge.server.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
+	if err := bridge.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Error("MCP server stopped", "err", err)
 		return 1
 	}
@@ -159,7 +154,7 @@ func runMCP(args []string) int {
 
 func runNotify(args []string) int {
 	fs := flag.NewFlagSet("notify", flag.ExitOnError)
-	id := fs.String("id", envOr("NEXUS_PET_ID", defaultID), "agent id")
+	id := fs.String("id", envOr("NEXUS_PET_ID", pet.DefaultID), "agent id")
 	level := fs.String("level", "info", "info, done, needs_answer, failed or urgent")
 	_ = fs.Parse(args)
 	text := strings.TrimSpace(strings.Join(fs.Args(), " "))
@@ -167,46 +162,33 @@ func runNotify(args []string) int {
 		fmt.Fprintln(os.Stderr, "nexus-pet notify: no text")
 		return 0
 	}
-	reply, err := askLocal(socketPath(*id), localRequest{Op: "notify", Text: text, Level: *level})
+	reply, err := pet.AskLocal(pet.SocketPath(*id), pet.LocalRequest{Op: "notify", Text: text, Level: *level})
 	report("notify", reply, err)
 	return 0
 }
 
 func runStatus(args []string) int {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
-	id := fs.String("id", envOr("NEXUS_PET_ID", defaultID), "agent id")
+	id := fs.String("id", envOr("NEXUS_PET_ID", pet.DefaultID), "agent id")
 	state := fs.String("state", "", "idle, working, waiting, done or failed")
 	_ = fs.Parse(args)
-	line := strings.TrimSpace(strings.Join(dropEventJSON(fs.Args()), " "))
-	reply, err := askLocal(socketPath(*id), localRequest{Op: "status", Line: line, State: *state})
+	line := strings.TrimSpace(strings.Join(pet.DropEventJSON(fs.Args()), " "))
+	reply, err := pet.AskLocal(pet.SocketPath(*id), pet.LocalRequest{Op: "status", Line: line, State: *state})
 	report("status", reply, err)
 	return 0
 }
 
 func runListen(args []string) int {
 	fs := flag.NewFlagSet("listen", flag.ExitOnError)
-	id := fs.String("id", envOr("NEXUS_PET_ID", defaultID), "agent id")
+	id := fs.String("id", envOr("NEXUS_PET_ID", pet.DefaultID), "agent id")
 	_ = fs.Parse(args)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	listen(ctx, socketPath(*id), os.Stdout, os.Stderr)
+	pet.Listen(ctx, pet.SocketPath(*id), os.Stdout, os.Stderr)
 	return 0
 }
 
-// dropEventJSON leaves out a JSON event an agent appends to the command
-// (Codex's notify program gets {"type":"agent-turn-complete",...}).
-func dropEventJSON(args []string) []string {
-	var out []string
-	for _, a := range args {
-		if t := strings.TrimSpace(a); strings.HasPrefix(t, "{") && json.Valid([]byte(t)) {
-			continue
-		}
-		out = append(out, a)
-	}
-	return out
-}
-
-func report(op string, reply localReply, err error) {
+func report(op string, reply pet.LocalReply, err error) {
 	switch {
 	case err != nil:
 		fmt.Fprintf(os.Stderr, "nexus-pet %s: %v\n", op, err)

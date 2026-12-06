@@ -1,4 +1,4 @@
-package main
+package pet
 
 import (
 	"context"
@@ -29,21 +29,21 @@ const (
 	browseFor   = 3 * time.Second
 )
 
-type roomTool struct {
+type RoomTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"input_schema"`
 	Risk        string          `json:"risk"`
 }
 
-// agentMessage is the user talking to the agent, through Gemini on the hub.
-type agentMessage struct {
+// AgentMessage is the user talking to the agent, through Gemini on the hub.
+type AgentMessage struct {
 	ID       string `json:"id"`
 	Text     string `json:"text"`     // Gemini's version
 	Verbatim bool   `json:"verbatim"` // dictated: pass on exactly
 }
 
-type linkConfig struct {
+type LinkConfig struct {
 	HubURL    string // ws://host:port/hub/edge; empty: find the hub over mDNS
 	ID, Name  string
 	App       string
@@ -52,20 +52,20 @@ type linkConfig struct {
 	Version   string
 }
 
-type hubLink struct {
-	cfg linkConfig
+type HubLink struct {
+	cfg LinkConfig
 	log *slog.Logger
 
 	// onTools runs after each welcome with the hub's room tools.
-	onTools func([]roomTool)
-	// onMessage gets a message from the user (agent_message) and says
+	onTools func([]RoomTool)
+	// OnMessage gets a message from the user (agent_message) and says
 	// whether a listener took it; the hub hears that as agent_ack.
-	onMessage func(agentMessage) bool
-	// onStop interrupts the agent's turn (agent_stop); false if it can't.
-	onStop func() bool
-	// direct runs the room tools with no hub, straight to the board (nil:
-	// hub only). Set before run.
-	direct *directRoom
+	OnMessage func(AgentMessage) bool
+	// OnStop interrupts the agent's turn (agent_stop); false if it can't.
+	OnStop func() bool
+	// Direct runs the room tools with no hub, straight to the board (nil:
+	// hub only). Set before Run.
+	Direct *DirectRoom
 
 	mu      sync.Mutex
 	conn    *websocket.Conn
@@ -75,15 +75,15 @@ type hubLink struct {
 	once    sync.Once
 }
 
-func newHubLink(cfg linkConfig, log *slog.Logger) *hubLink {
-	return &hubLink{cfg: cfg, log: log, pending: map[string]chan json.RawMessage{}, ready: make(chan struct{})}
+func NewHubLink(cfg LinkConfig, log *slog.Logger) *HubLink {
+	return &HubLink{cfg: cfg, log: log, pending: map[string]chan json.RawMessage{}, ready: make(chan struct{})}
 }
 
 var errNoHub = errors.New("not connected to the hub")
 
-// run keeps the link up until ctx ends: find the hub, join, read, and on a
+// Run keeps the link up until ctx ends: find the hub, join, read, and on a
 // drop try again (2 s, doubling to 30 s).
-func (l *hubLink) run(ctx context.Context) {
+func (l *HubLink) Run(ctx context.Context) {
 	backoff := 2 * time.Second
 	for ctx.Err() == nil {
 		url, err := l.hubURL(ctx)
@@ -110,7 +110,7 @@ func (l *hubLink) run(ctx context.Context) {
 
 var errRejected = errors.New("rejected by the hub")
 
-func (l *hubLink) session(ctx context.Context, url string) error {
+func (l *HubLink) session(ctx context.Context, url string) error {
 	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	conn, _, err := websocket.Dial(dialCtx, url, nil)
 	cancel()
@@ -138,7 +138,7 @@ func (l *hubLink) session(ctx context.Context, url string) error {
 		Type      string     `json:"type"`
 		Hub       string     `json:"hub"`
 		Reason    string     `json:"reason"`
-		RoomTools []roomTool `json:"room_tools"`
+		RoomTools []RoomTool `json:"room_tools"`
 	}
 	if err := json.Unmarshal(data, &w); err != nil {
 		return fmt.Errorf("bad welcome: %w", err)
@@ -169,7 +169,7 @@ func (l *hubLink) session(ctx context.Context, url string) error {
 	}
 }
 
-func (l *hubLink) handle(ctx context.Context, conn *websocket.Conn, data []byte) {
+func (l *HubLink) handle(ctx context.Context, conn *websocket.Conn, data []byte) {
 	var m struct {
 		Type   string          `json:"type"`
 		ID     string          `json:"id"`
@@ -180,16 +180,16 @@ func (l *hubLink) handle(ctx context.Context, conn *websocket.Conn, data []byte)
 	}
 	switch m.Type {
 	case "agent_message":
-		var msg agentMessage
+		var msg AgentMessage
 		if json.Unmarshal(data, &msg) != nil {
 			return
 		}
-		listening := l.onMessage != nil && l.onMessage(msg)
+		listening := l.OnMessage != nil && l.OnMessage(msg)
 		l.log.Info("Message from the user", "id", msg.ID, "listening", listening)
 		ack, _ := json.Marshal(map[string]any{"type": "agent_ack", "id": msg.ID, "listening": listening})
 		_ = conn.Write(ctx, websocket.MessageText, ack)
 	case "agent_stop":
-		stopped := l.onStop != nil && l.onStop()
+		stopped := l.OnStop != nil && l.OnStop()
 		l.log.Info("Stop from the user", "interrupted", stopped)
 	case "agent_result":
 		l.mu.Lock()
@@ -205,7 +205,7 @@ func (l *hubLink) handle(ctx context.Context, conn *websocket.Conn, data []byte)
 }
 
 // drop forgets the connection and fails the calls waiting on it.
-func (l *hubLink) drop(conn *websocket.Conn) {
+func (l *HubLink) drop(conn *websocket.Conn) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.conn == conn {
@@ -218,7 +218,7 @@ func (l *hubLink) drop(conn *websocket.Conn) {
 }
 
 // call runs a room tool on the hub and returns its MCP CallToolResult JSON.
-func (l *hubLink) call(ctx context.Context, tool string, args json.RawMessage) (json.RawMessage, error) {
+func (l *HubLink) call(ctx context.Context, tool string, args json.RawMessage) (json.RawMessage, error) {
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
@@ -253,14 +253,14 @@ func (l *hubLink) call(ctx context.Context, tool string, args json.RawMessage) (
 	}
 }
 
-func (l *hubLink) forget(id string) {
+func (l *HubLink) forget(id string) {
 	l.mu.Lock()
 	delete(l.pending, id)
 	l.mu.Unlock()
 }
 
 // status tells the hub what the agent is doing; no reply.
-func (l *hubLink) status(ctx context.Context, line, state string) error {
+func (l *HubLink) status(ctx context.Context, line, state string) error {
 	l.mu.Lock()
 	conn := l.conn
 	l.mu.Unlock()
@@ -271,8 +271,8 @@ func (l *hubLink) status(ctx context.Context, line, state string) error {
 	return conn.Write(ctx, websocket.MessageText, msg)
 }
 
-// waitReady waits for the first welcome, at most d.
-func (l *hubLink) waitReady(d time.Duration) bool {
+// WaitReady waits for the first welcome, at most d.
+func (l *HubLink) WaitReady(d time.Duration) bool {
 	select {
 	case <-l.ready:
 		return true
@@ -281,7 +281,7 @@ func (l *hubLink) waitReady(d time.Duration) bool {
 	}
 }
 
-func (l *hubLink) hubURL(ctx context.Context) (string, error) {
+func (l *HubLink) hubURL(ctx context.Context) (string, error) {
 	if l.cfg.HubURL != "" {
 		return l.cfg.HubURL, nil
 	}

@@ -1,4 +1,4 @@
-package main
+package pet
 
 import (
 	"context"
@@ -43,8 +43,8 @@ func newFakeBoard(t *testing.T) *fakeBoard {
 // With no hub, a room tool goes straight to the board, from the same table.
 func TestDirectRoomWithoutHub(t *testing.T) {
 	board := newFakeBoard(t)
-	link := newHubLink(linkConfig{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	link.direct = newDirectRoom(board.srv.URL, "Codex")
+	link := NewHubLink(LinkConfig{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	link.Direct = NewDirectRoom(board.srv.URL, "Codex")
 
 	raw, err := link.callRoom(context.Background(), "notify", json.RawMessage(`{"text":"Tests pass","level":"done"}`))
 	if err != nil {
@@ -63,17 +63,17 @@ func TestDirectRoomWithoutHub(t *testing.T) {
 	if _, err := link.callRoom(context.Background(), "set_status", json.RawMessage(`{"line":"Running the tests","state":"working"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if line, state, _ := link.direct.status(); line != "Running the tests" || state != "working" {
+	if line, state, _ := link.Direct.status(); line != "Running the tests" || state != "working" {
 		t.Fatalf("status %q %q", line, state)
 	}
-	if names := len(localTools()); names < 4 {
+	if names := len(LocalTools()); names < 4 {
 		t.Fatalf("local tools %d", names)
 	}
 }
 
 func TestBoardUnreachableIsAnError(t *testing.T) {
-	link := newHubLink(linkConfig{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	link.direct = newDirectRoom("http://127.0.0.1:1", "Codex")
+	link := NewHubLink(LinkConfig{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	link.Direct = NewDirectRoom("http://127.0.0.1:1", "Codex")
 	raw, _ := link.callRoom(context.Background(), "notify", json.RawMessage(`{"text":"hi"}`))
 	if _, ok := resultText(raw); ok {
 		t.Fatalf("expected an error result, got %s", raw)
@@ -82,11 +82,11 @@ func TestBoardUnreachableIsAnError(t *testing.T) {
 
 // The board's Gemini (no hub) reaches the agent through nexus-pet's HTTP MCP.
 func TestPetServerTellAgent(t *testing.T) {
-	var delivered []agentMessage
+	var delivered []AgentMessage
 	listening := true
-	pet := &petServer{name: "Claude", token: "tok", room: newDirectRoom("", "Claude"),
-		deliver: func(m agentMessage) bool { delivered = append(delivered, m); return listening }}
-	_ = pet.room.SetStatus("Running the host tests", "working")
+	pet := &Server{Name: "Claude", Token: "tok", Room: NewDirectRoom("", "Claude"),
+		Deliver: func(m AgentMessage) bool { delivered = append(delivered, m); return listening }}
+	_ = pet.Room.SetStatus("Running the host tests", "working")
 	srv := httptest.NewServer(pet.handler())
 	t.Cleanup(srv.Close)
 
