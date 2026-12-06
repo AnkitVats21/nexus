@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"nexus/pkg/hub/bluetooth"
+
 	"github.com/coder/websocket"
 )
 
@@ -323,7 +325,7 @@ func (v *voiceSession) startSession(m sessionStartMsg) {
 	}
 	v.btTool = v.h.bt != nil
 	if v.btTool {
-		delete(v.boardTools, bluetoothToolName)
+		delete(v.boardTools, bluetooth.ToolName)
 	}
 	v.agentTools = len(v.h.cfg.AgentTokens) > 0
 	if v.b != nil {

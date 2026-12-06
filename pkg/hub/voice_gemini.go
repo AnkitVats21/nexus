@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"nexus/pkg/hub/bluetooth"
 	"nexus/pkg/hub/toolset"
 
 	"github.com/coder/websocket"
@@ -71,11 +72,11 @@ func (v *voiceSession) buildSetupLocked() ([]byte, *geminiConn) {
 	if v.btTool {
 		kept := decls[:0]
 		for _, d := range decls {
-			if dm, _ := d.(map[string]any); dm == nil || dm["name"] != bluetoothToolName {
+			if dm, _ := d.(map[string]any); dm == nil || dm["name"] != bluetooth.ToolName {
 				kept = append(kept, d)
 			}
 		}
-		decls = append(kept, bluetoothToolDeclaration())
+		decls = append(kept, bluetooth.ToolDeclaration())
 	}
 	if v.agentTools {
 		// The board may declare them too, from nexus-pet's MCP (standalone
@@ -286,7 +287,7 @@ func (v *voiceSession) onGemini(gc *geminiConn, data []byte) {
 				v.callVolumeLocked(gc, fc.ID, fc.Args)
 				continue
 			}
-			if v.btTool && fc.Name == bluetoothToolName {
+			if v.btTool && fc.Name == bluetooth.ToolName {
 				v.sendBoardLocked(map[string]any{"type": "reply_owed", "name": fc.Name, "kind": "bluetooth"})
 				go v.callBluetooth(gc, fc.ID, fc.Args)
 				continue
@@ -443,10 +444,10 @@ func (v *voiceSession) callMCP(gc *geminiConn, id, name string, args json.RawMes
 // callBluetooth runs the bluetooth tool. Unlike a music command it keeps
 // the session open: a status or scan is usually followed by "connect that".
 func (v *voiceSession) callBluetooth(gc *geminiConn, id string, args json.RawMessage) {
-	ctx, cancel := context.WithTimeout(context.Background(), btToolTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), bluetooth.ToolTimeout)
 	defer cancel()
 	t0 := time.Now()
-	res := v.h.bt.toolCall(ctx, args)
+	res := v.h.bt.Call(ctx, args)
 	v.log.Info("Bluetooth tool", "args", string(args), "ms", time.Since(t0).Milliseconds(), "result", string(res))
 	v.sendToolResponse(gc, id, res)
 }

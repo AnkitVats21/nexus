@@ -1,4 +1,4 @@
-package hub
+package bluetooth
 
 import (
 	"context"
@@ -90,21 +90,21 @@ func homeDevices() []btDevice {
 	}
 }
 
-func newTestBluetooth(t *testing.T, f *fakeOrbitBT) *Bluetooth {
+func newTestBluetooth(t *testing.T, f *fakeOrbitBT) *Tool {
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	api, _ := url.Parse(srv.URL)
-	b := newBluetooth(api)
+	b := New(api)
 	b.poll = 5 * time.Millisecond
 	return b
 }
 
-func btCall(t *testing.T, b *Bluetooth, args string) map[string]any {
+func btCall(t *testing.T, b *Tool, args string) map[string]any {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var res map[string]any
-	if err := json.Unmarshal(b.toolCall(ctx, json.RawMessage(args)), &res); err != nil {
+	if err := json.Unmarshal(b.Call(ctx, json.RawMessage(args)), &res); err != nil {
 		t.Fatalf("result: %v", err)
 	}
 	return res
@@ -237,65 +237,9 @@ func TestBluetoothDisconnectAndErrors(t *testing.T) {
 
 	// Orbit is not running.
 	api, _ := url.Parse("http://127.0.0.1:1")
-	down := newBluetooth(api)
+	down := New(api)
 	if res := btCall(t, down, `{"action":"status"}`); res["status"] != "error" ||
 		res["message"] != errNoBluetooth.Error() {
 		t.Fatalf("orbit down: %v", res)
-	}
-}
-
-// The hub offers the tool to Gemini in place of the board's, runs it and
-// answers; the session stays open (no end_after_reply).
-func TestVoiceBluetoothTool(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	g := newFakeGemini(t)
-	f := &fakeOrbitBT{devices: homeDevices()}
-	f.devices[0].Connected = true
-	orbit := httptest.NewServer(http.HandlerFunc(f.serve))
-	defer orbit.Close()
-	api, _ := url.Parse(orbit.URL)
-	h := New(Config{Version: "test", Tokens: []string{testToken}, GeminiKey: "gemini-key",
-		GeminiURL: g.url(), VoiceLead: 100 * time.Millisecond, Tracks: &fakeTracks{}, BluetoothAPI: api})
-	srv := httptest.NewServer(h.Handler())
-	defer srv.Close()
-	board := connectEdge(t, ctx, srv.URL, "board", boardRoles)
-
-	setup := boardSetup()
-	decls := setup["tools"].([]any)[0].(map[string]any)
-	decls["functionDeclarations"] = append(decls["functionDeclarations"].([]any),
-		map[string]any{"name": "bluetooth", "description": "the board's own"})
-	write(t, ctx, board.conn, map[string]any{"type": "session_start", "setup": setup, "text": "bluetooth"})
-	board.next(ctx, "session_ready")
-	if m := board.next(ctx, "reply_owed", "tool_call"); m["type"] != "reply_owed" {
-		t.Fatalf("got %v, want reply_owed (the hub runs it)", m)
-	}
-	if m := board.next(ctx, "turn_complete", "end_after_reply"); m["type"] != "turn_complete" {
-		t.Fatalf("got %v: a bluetooth reply keeps the session", m)
-	}
-
-	_, setups, inputs := g.snapshot()
-	var n int
-	for _, d := range setups[0]["tools"].([]any)[0].(map[string]any)["functionDeclarations"].([]any) {
-		if dm := d.(map[string]any); dm["name"] == "bluetooth" {
-			n++
-			if dm["description"] == "the board's own" {
-				t.Fatalf("the board's bluetooth declaration was kept")
-			}
-		}
-	}
-	if n != 1 {
-		t.Fatalf("%d bluetooth declarations", n)
-	}
-	var answered bool
-	for _, in := range inputs {
-		if tr, _ := in["toolResponse"].(map[string]any); tr != nil {
-			fr := tr["functionResponses"].([]any)[0].(map[string]any)
-			out := fr["response"].(map[string]any)["output"].(map[string]any)
-			answered = fr["id"] == "t4" && list(out["connected"]) == "Aavante Bar 1550"
-		}
-	}
-	if !answered {
-		t.Fatalf("no bluetooth answer to Gemini: %v", inputs)
 	}
 }

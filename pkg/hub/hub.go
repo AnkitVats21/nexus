@@ -35,6 +35,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"nexus/pkg/hub/bluetooth"
 	"nexus/pkg/hub/cache"
 	"nexus/pkg/hub/directory"
 	"nexus/pkg/hub/relay"
@@ -111,7 +112,7 @@ type Hub struct {
 	browsers  map[*browser]struct{}
 
 	music *Music
-	bt    *Bluetooth        // the bluetooth voice tool; nil without BluetoothAPI
+	bt    *bluetooth.Tool   // the bluetooth voice tool; nil without BluetoothAPI
 	dir   *directory.Server // nil without Config.Directory
 
 	relay *relay.Server
@@ -213,7 +214,7 @@ func New(cfg Config) *Hub {
 		h.music = newMusic(h, cfg.Tracks)
 	}
 	if cfg.BluetoothAPI != nil {
-		h.bt = newBluetooth(cfg.BluetoothAPI)
+		h.bt = bluetooth.New(cfg.BluetoothAPI)
 	}
 	if cfg.Directory {
 		h.dir = directory.New(h.tokenOK, cfg.DirectoryAll)

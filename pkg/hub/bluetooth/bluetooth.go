@@ -1,4 +1,8 @@
-package hub
+// Package bluetooth implements the Bluetooth speaker voice tool against
+// Orbit's Bluetooth API (orbit/src/bluetooth_api.rs, --bluetooth-api). The
+// model only sees speaker names; this package resolves a name to a device so
+// it never has to read out or repeat a MAC address.
+package bluetooth
 
 import (
 	"bytes"
@@ -23,17 +27,20 @@ import (
 // speaker names; the hub resolves a name to a device, so it never has to
 // read out or repeat a MAC address.
 
-const bluetoothToolName = "bluetooth"
+// ToolName is the Gemini function name for the Bluetooth speaker tool.
+const ToolName = "bluetooth"
 
 const (
 	btScanSeconds = 10
 	btMaxFound    = 6
-	// Pairing a new speaker runs pair, trust and connect (Orbit's
-	// pair): up to about 90 s when the speaker is slow to answer.
-	btToolTimeout = 100 * time.Second
+	// ToolTimeout is the timeout for one Bluetooth tool call. Pairing a new
+	// speaker runs pair, trust and connect (Orbit's pair): up to about 90 s
+	// when the speaker is slow to answer.
+	ToolTimeout = 100 * time.Second
 )
 
-func bluetoothToolDeclaration() map[string]any {
+// ToolDeclaration returns the Gemini function declaration for the Bluetooth tool.
+func ToolDeclaration() map[string]any {
 	str := func(desc string, enum ...string) map[string]any {
 		p := map[string]any{"type": "STRING", "description": desc}
 		if len(enum) > 0 {
@@ -42,7 +49,7 @@ func bluetoothToolDeclaration() map[string]any {
 		return p
 	}
 	return map[string]any{
-		"name": bluetoothToolName,
+		"name": ToolName,
 		"description": "The Bluetooth speakers of the house speaker (headphones count too). " +
 			"'status' says which one is connected; when none is, tell the user the known ones and ask which to connect, or offer to look for new ones. " +
 			"'scan' looks for new speakers nearby (about 10 seconds): read out the names found and ask which to connect. " +
@@ -72,8 +79,8 @@ type btStatus struct {
 	LastError string     `json:"last_error"`
 }
 
-// Bluetooth runs the bluetooth tool against Orbit's API.
-type Bluetooth struct {
+// Tool runs the bluetooth tool against Orbit's API.
+type Tool struct {
 	api    *url.URL
 	client *http.Client
 	poll   time.Duration // between checks while Orbit is busy
@@ -81,11 +88,13 @@ type Bluetooth struct {
 	mu sync.Mutex // one voice command at a time
 }
 
-func newBluetooth(api *url.URL) *Bluetooth {
-	return &Bluetooth{api: api, client: &http.Client{Timeout: 25 * time.Second}, poll: 500 * time.Millisecond}
+// New creates a Bluetooth tool client targeting Orbit's API at api.
+func New(api *url.URL) *Tool {
+	return &Tool{api: api, client: &http.Client{Timeout: 25 * time.Second}, poll: 500 * time.Millisecond}
 }
 
-func (b *Bluetooth) toolCall(ctx context.Context, args json.RawMessage) json.RawMessage {
+// Call executes one Bluetooth tool invocation and returns the JSON result.
+func (b *Tool) Call(ctx context.Context, args json.RawMessage) json.RawMessage {
 	var a struct {
 		Action string `json:"action"`
 		Device string `json:"device"`
@@ -114,7 +123,7 @@ func (b *Bluetooth) toolCall(ctx context.Context, args json.RawMessage) json.Raw
 	return data
 }
 
-func (b *Bluetooth) status(ctx context.Context) (map[string]any, error) {
+func (b *Tool) status(ctx context.Context) (map[string]any, error) {
 	st, err := b.get(ctx)
 	if err != nil {
 		return nil, err
@@ -127,7 +136,7 @@ func (b *Bluetooth) status(ctx context.Context) (map[string]any, error) {
 	return res, nil
 }
 
-func (b *Bluetooth) scan(ctx context.Context) (map[string]any, error) {
+func (b *Tool) scan(ctx context.Context) (map[string]any, error) {
 	if err := b.run(ctx, "scan", map[string]any{"seconds": btScanSeconds}); err != nil {
 		return nil, err
 	}
@@ -153,7 +162,7 @@ func (b *Bluetooth) scan(ctx context.Context) (map[string]any, error) {
 	return res, nil
 }
 
-func (b *Bluetooth) connect(ctx context.Context, query string) (map[string]any, error) {
+func (b *Tool) connect(ctx context.Context, query string) (map[string]any, error) {
 	if strings.TrimSpace(query) == "" {
 		return nil, errors.New("device is required: the speaker's name")
 	}
@@ -195,7 +204,7 @@ func (b *Bluetooth) connect(ctx context.Context, query string) (map[string]any, 
 	return res, nil
 }
 
-func (b *Bluetooth) disconnect(ctx context.Context, query string) (map[string]any, error) {
+func (b *Tool) disconnect(ctx context.Context, query string) (map[string]any, error) {
 	st, err := b.get(ctx)
 	if err != nil {
 		return nil, err
@@ -224,7 +233,7 @@ func (b *Bluetooth) disconnect(ctx context.Context, query string) (map[string]an
 
 var errNoBluetooth = errors.New("Bluetooth is not available right now")
 
-func (b *Bluetooth) get(ctx context.Context) (btStatus, error) {
+func (b *Tool) get(ctx context.Context) (btStatus, error) {
 	var st btStatus
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, b.api.JoinPath("bluetooth").String(), nil)
 	resp, err := b.client.Do(req)
@@ -243,7 +252,7 @@ func (b *Bluetooth) get(ctx context.Context) (btStatus, error) {
 
 // run starts an action and waits until Orbit has finished it; the error is
 // the action's own (last_error) or why it could not start.
-func (b *Bluetooth) run(ctx context.Context, action string, body map[string]any) error {
+func (b *Tool) run(ctx context.Context, action string, body map[string]any) error {
 	data, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, b.api.JoinPath("bluetooth", action).String(), bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
@@ -415,4 +424,9 @@ func pick(devs []btDevice) btDevice {
 		}
 	}
 	return best
+}
+
+func toolError(msg string) json.RawMessage {
+	data, _ := json.Marshal(map[string]any{"status": "error", "message": msg})
+	return data
 }
