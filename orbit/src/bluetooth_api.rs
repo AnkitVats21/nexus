@@ -11,9 +11,19 @@
 //! POST /bluetooth/power       {"on": true}
 //! ```
 //!
+//!
+//! And, local only (shairport-sync's hooks, `pi/airplay-hook`):
+//!
+//! ```text
+//! GET  /airplay        {"playing": true}
+//! POST /airplay/start  AirPlay is about to play: the song here pauses
+//! POST /airplay/end
+//! ```
+//!
 //! Scan, pair and connect take seconds: they run in the background, one at
 //! a time (409 while one runs), and GET shows "busy" until they finish.
 
+use crate::airplay::AirPlay;
 use crate::bluetooth::{valid_mac, Ctl, Device};
 use crate::log;
 use serde::Deserialize;
@@ -28,6 +38,7 @@ pub struct Api {
     pub ctl: Arc<Ctl>,
     /// The speaker Orbit plays on, for the card.
     pub active: Arc<Mutex<Option<Device>>>,
+    pub airplay: Arc<AirPlay>,
     jobs: Mutex<Jobs>,
 }
 
@@ -48,11 +59,17 @@ struct Body {
 
 impl Api {
     /// Serves on `addr` from a thread of its own.
-    pub fn serve(addr: &str, ctl: Arc<Ctl>, active: Arc<Mutex<Option<Device>>>) -> io::Result<()> {
+    pub fn serve(
+        addr: &str,
+        ctl: Arc<Ctl>,
+        active: Arc<Mutex<Option<Device>>>,
+        airplay: Arc<AirPlay>,
+    ) -> io::Result<()> {
         let server = Server::http(addr).map_err(io::Error::other)?;
         let api = Arc::new(Api {
             ctl,
             active,
+            airplay,
             jobs: Mutex::default(),
         });
         log::info!("Bluetooth API on {addr}");
@@ -70,6 +87,15 @@ impl Api {
         let path = request.url().split('?').next().unwrap_or("").to_owned();
         let (code, body) = match (request.method(), path.as_str()) {
             (Method::Get, "/bluetooth") => self.status(),
+            (Method::Get, "/airplay") => (200, json!({"playing": self.airplay.playing()})),
+            (Method::Post, "/airplay/start") => {
+                self.airplay.started();
+                (200, json!({"status": "ok"}))
+            }
+            (Method::Post, "/airplay/end") => {
+                self.airplay.ended();
+                (200, json!({"status": "ok"}))
+            }
             (Method::Post, path) => match path.strip_prefix("/bluetooth/") {
                 Some(action) => {
                     let mut raw = Vec::new();

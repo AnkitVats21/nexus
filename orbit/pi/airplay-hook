@@ -1,0 +1,11 @@
+#!/bin/sh
+# shairport-sync's session hooks (orbit/pi/shairport-sync.conf): tell Orbit
+# that AirPlay starts, so it pauses its song first, or that it ended.
+case "$1" in
+start | end) ;;
+*)
+	echo "usage: $0 start|end" >&2
+	exit 2
+	;;
+esac
+exec wget -q -O /dev/null -T 3 --post-data='' "http://127.0.0.1:8390/airplay/$1"

@@ -1,12 +1,16 @@
 //! Orbit: a satellite player for nexus-hub, in Rust.
 //! The plan and milestones: docs/plans/orbit-rust.md.
 
+pub mod airplay;
 pub mod bluetooth;
 pub mod bluetooth_api;
 pub mod cache;
+pub mod cast;
 pub mod config;
+pub mod dial;
 pub mod hub;
 pub mod log;
+pub mod lounge;
 pub mod opus;
 pub mod output;
 pub mod player;

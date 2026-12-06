@@ -6,7 +6,9 @@
 //! read timeout so the same loop also passes on the player's events and
 //! the timed reports, with no async runtime.
 
+use crate::airplay::AirPlay;
 use crate::cache::Cache;
+use crate::cast::Cast;
 use crate::log;
 use crate::player::{self, Event, Player, Source};
 use crate::volume::Volume;
@@ -53,6 +55,11 @@ pub struct Parts {
     /// isn't reported as an error (which would skip to the next one): the
     /// session is about to end anyway.
     pub speaker_gone: Option<Box<dyn Fn() -> bool + Send>>,
+    /// AirPlay, sharing the speaker: playing here stops it, and it
+    /// starting pauses the song here.
+    pub airplay: Option<Arc<AirPlay>>,
+    /// A phone casting from YouTube: Orbit is a controller for it too.
+    pub cast: Option<Arc<Cast>>,
 }
 
 /// A running session. Ends (stopping the music) when stopped or dropped.
@@ -147,6 +154,7 @@ enum FromHub {
     MusicVolume {
         volume: i64,
     },
+    MusicState,
     #[serde(other)]
     Other,
 }
@@ -266,12 +274,16 @@ impl Link {
     }
 
     fn session(&mut self, mut socket: Socket) -> Ended {
-        let hello = json!({
+        let mut hello = json!({
             "type": "hello", "proto": PROTO, "id": self.settings.id, "name": self.settings.name,
             "kind": "orbit", "fw": concat!("orbit-rs ", env!("CARGO_PKG_VERSION")),
             "token": self.settings.token,
             "roles": {"player": {"url": true, "resolves": false, "queue_copy": false}},
         });
+        if let Some(cast) = &self.parts.cast {
+            hello["roles"]["controller"] = true.into();
+            cast.joined();
+        }
         if let Err(err) = send(&mut socket, hello) {
             return Ended::Dropped(err.to_string());
         }
@@ -303,6 +315,7 @@ impl Link {
 
             let result = (|| -> tungstenite::Result<()> {
                 let mut changed = false;
+                self.yield_to_airplay();
                 while let Ok(event) = self.parts.events.try_recv() {
                     match event {
                         Event::Changed => changed = true,
@@ -317,6 +330,7 @@ impl Link {
                     volume_checked = Instant::now();
                     self.report_volume(&mut socket, false)?;
                 }
+                self.cast(&mut socket)?;
                 if pinged.elapsed() >= PING_EVERY {
                     pinged = Instant::now();
                     socket.send(Message::Ping(Default::default()))?;
@@ -359,6 +373,9 @@ impl Link {
                     paused,
                     ..Track::default()
                 };
+                if !paused {
+                    self.claim_speaker();
+                }
                 self.play(socket, &url, at)?;
             }
             FromHub::MusicUrl { id, url, error } if id == self.track.id => {
@@ -379,6 +396,7 @@ impl Link {
                 player.pause();
             }
             FromHub::MusicResume => {
+                self.claim_speaker();
                 self.track.paused = false;
                 player.resume();
             }
@@ -400,6 +418,11 @@ impl Link {
                     log::warn!("could not set the volume: {err}");
                 }
                 self.report_volume(socket, true)?;
+            }
+            FromHub::MusicState => {
+                if let (Some(cast), Ok(state)) = (&self.parts.cast, serde_json::from_str(text)) {
+                    cast.from_hub(&state);
+                }
             }
             FromHub::Other => {}
         }
@@ -476,6 +499,21 @@ impl Link {
         }
     }
 
+    /// AirPlay stops before a song plays here.
+    fn claim_speaker(&self) {
+        if let Some(airplay) = &self.parts.airplay {
+            airplay.claim();
+        }
+    }
+
+    /// AirPlay started (and paused the player): the song stays paused.
+    fn yield_to_airplay(&mut self) {
+        if self.parts.airplay.as_ref().is_some_and(|a| a.take_yield()) && !self.track.id.is_empty() {
+            self.track.paused = true;
+            self.parts.player.pause();
+        }
+    }
+
     fn speaker_gone(&self) -> bool {
         self.parts.speaker_gone.as_ref().is_some_and(|gone| gone())
     }
@@ -513,11 +551,34 @@ impl Link {
         )
     }
 
+    /// Sends what the casting phone asked of the hub, and sets the volume
+    /// it asked for.
+    fn cast(&mut self, socket: &mut Socket) -> tungstenite::Result<()> {
+        let Some(cast) = self.parts.cast.clone() else {
+            return Ok(());
+        };
+        for action in cast.take_actions() {
+            log::info!("YouTube cast: {}", action["action"].as_str().unwrap_or("?"));
+            send(socket, action)?;
+        }
+        if let Some(level) = cast.take_volume() {
+            log::info!("YouTube cast: volume {level}");
+            if let Err(err) = self.parts.volume.set(level) {
+                log::warn!("could not set the volume: {err}");
+            }
+            self.report_volume(socket, true)?;
+        }
+        Ok(())
+    }
+
     /// Sends volume_state when the level changed (always with `force`).
     fn report_volume(&mut self, socket: &mut Socket, force: bool) -> tungstenite::Result<()> {
         let Ok(level) = self.parts.volume.get() else {
             return Ok(());
         };
+        if let Some(cast) = &self.parts.cast {
+            cast.volume_is(level);
+        }
         if force || self.last_volume != Some(level) {
             self.last_volume = Some(level);
             send(socket, json!({"type": "volume_state", "volume": level}))?;

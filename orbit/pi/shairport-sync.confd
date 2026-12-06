@@ -1,0 +1,8 @@
+# Goes to /etc/conf.d/shairport-sync: not as root. The audio group may use
+# bluealsa (its D-Bus policy).
+command_user="shairport-sync:audio"
+
+# /var/log is in RAM on the Pi: the log, owned by the service, each boot.
+start_pre() {
+	checkpath -f -o shairport-sync:audio /var/log/shairport-sync.log
+}

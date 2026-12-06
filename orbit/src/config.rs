@@ -24,6 +24,10 @@ pub struct Config {
     pub relay_token: String,
     /// For trying the player alone: play this URL and exit (no hub).
     pub play_url: String,
+    /// The YouTube cast receiver's HTTP port (DIAL); 0: off. And the name
+    /// phones list (the satellite's name when empty).
+    pub cast_port: u16,
+    pub cast_name: String,
 }
 
 pub const USAGE: &str = "\
@@ -47,6 +51,10 @@ usage: orbit --hub=ws://HOST:8380/hub/edge [flags]
                           hub at URL ($ORBIT_RELAY_HUB)
   --relay-hub-token-file PATH  its token (that of --hub-token-file)
   --play-url URL          play one WebM/Opus URL and exit (no hub)
+  --cast-port PORT        be a YouTube cast target (DIAL) with HTTP on PORT;
+                          0 = off ($ORBIT_CAST_PORT; 0)
+  --cast-name NAME        the name phones list ($ORBIT_CAST_NAME;
+                          the satellite's name)
 ";
 
 const BOOLS: &[&str] = &["require-bluetooth", "name-from-bluetooth", "one-speaker"];
@@ -89,6 +97,11 @@ impl Config {
             relay_hub: env("ORBIT_RELAY_HUB").unwrap_or_default(),
             relay_token: String::new(),
             play_url: String::new(),
+            cast_port: match env("ORBIT_CAST_PORT") {
+                Some(v) => v.parse().map_err(|_| format!("$ORBIT_CAST_PORT: not a port: {v:?}"))?,
+                None => 0,
+            },
+            cast_name: env("ORBIT_CAST_NAME").unwrap_or_default(),
         };
         let mut token_file = PathBuf::from(home).join(".config/nexus/hub_tokens");
         let mut relay_token_file = None;
@@ -135,6 +148,8 @@ impl Config {
                 "relay-hub" => c.relay_hub = value,
                 "relay-hub-token-file" => relay_token_file = Some(PathBuf::from(value)),
                 "cache-dir" => c.cache_dir = value.into(),
+                "cast-port" => c.cast_port = value.parse().map_err(|_| format!("--cast-port: not a port: {value:?}"))?,
+                "cast-name" => c.cast_name = value,
                 "cache-max-mb" => {
                     c.cache_max_mb = value.parse().map_err(|_| format!("--cache-max-mb: not a number: {value:?}"))?
                 }
@@ -146,7 +161,7 @@ impl Config {
             return Err(format!("--player: only native is supported, not {player:?}"));
         }
         if c.play_url.is_empty() {
-            if c.hub.is_empty() && c.relay_hub.is_empty() {
+            if c.hub.is_empty() && c.relay_hub.is_empty() && c.cast_port == 0 {
                 return Err("--hub is needed".into());
             }
             let read = |file: &PathBuf| {

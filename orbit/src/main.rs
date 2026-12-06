@@ -1,3 +1,4 @@
+use orbit::airplay::{self, AirPlay};
 use orbit::bluetooth::{Ctl, Device};
 use orbit::bluetooth_api::Api;
 use orbit::cache::Cache;
@@ -5,7 +6,9 @@ use orbit::config::{Config, USAGE};
 use orbit::hub::{Parts, Session, Settings};
 use orbit::player::{Event, Player, Source};
 use orbit::volume::{Amixer, Remembered, Software, Volume};
-use orbit::{log, output, relay};
+use orbit::cast::Cast;
+use orbit::lounge::{self, Theme};
+use orbit::{dial, log, output, relay};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
@@ -55,16 +58,23 @@ fn main() -> ExitCode {
         };
         relay::Link::start(settings, relay::Policy::YOUTUBE)
     });
+    // Found by phones whether or not a speaker is connected; a cast plays
+    // only while Orbit is joined to the hub (a speaker is connected).
+    let cast = (config.cast_port != 0).then(|| start_cast(&config));
     if config.hub.is_empty() {
         loop {
             thread::park();
         }
     }
 
+    let airplay = {
+        let player = player.clone();
+        Arc::new(AirPlay::new(move || player.pause(), airplay::stop_shairport))
+    };
     let ctl = Arc::new(Ctl::new(config.require_bluetooth && config.one_speaker));
     let speaker: Arc<Mutex<Option<Device>>> = Arc::default();
     if !config.bluetooth_api.is_empty() {
-        if let Err(err) = Api::serve(&config.bluetooth_api, ctl.clone(), speaker.clone()) {
+        if let Err(err) = Api::serve(&config.bluetooth_api, ctl.clone(), speaker.clone(), airplay.clone()) {
             log::error!("Bluetooth API on {}: {err}", config.bluetooth_api);
         }
     }
@@ -89,6 +99,8 @@ fn main() -> ExitCode {
         volume: Arc::new(Software(player.clone())),
         cache,
         speaker_gone: None,
+        airplay: Some(airplay),
+        cast: cast.as_ref().map(|(cast, _)| cast.clone()),
     });
 
     if !config.require_bluetooth {
@@ -142,6 +154,48 @@ fn main() -> ExitCode {
         session = Some((Session::start(settings(&config, &name), p), volume_ended));
     }
     ExitCode::FAILURE // the watch never ends
+}
+
+/// The YouTube cast receiver: a lounge session for each app (YouTube,
+/// YouTube Music), found through DIAL.
+fn start_cast(config: &Config) -> (Arc<Cast>, Option<Arc<dial::Dial>>) {
+    let name = if config.cast_name.is_empty() { &config.satellite_name } else { &config.cast_name };
+    let cast = Cast::new(config.satellite_id.clone());
+    let state_dir = levels_file().parent().map(PathBuf::from).unwrap_or_default();
+    for theme in [Theme::YouTube, Theme::Music] {
+        let to = cast.clone();
+        let session = lounge::Session::start(theme, name.clone(), state_dir.clone(), move |session, messages| {
+            to.from_phone(session, messages)
+        });
+        cast.add_session(session);
+    }
+    let settings = dial::Settings {
+        name: name.clone(),
+        uuid: dial::uuid_from(&format!("nexus-orbit-cast:{}", config.satellite_id)),
+        port: config.cast_port,
+    };
+    let sessions = cast.clone();
+    let launched = move |form: dial::Launch| {
+        let theme = form.get("theme").and_then(|t| Theme::from_code(t)).unwrap_or(Theme::YouTube);
+        let (Some(code), Some(session)) = (form.get("pairingCode").cloned(), sessions.session(theme)) else {
+            log::info!("YouTube cast: launched without a pairing code");
+            return Ok(());
+        };
+        thread::spawn(move || {
+            if let Err(err) = session.pair(&code) {
+                log::warn!("YouTube cast: pairing: {err}");
+            }
+        });
+        Ok(())
+    };
+    let dial = match dial::Dial::start(settings, launched) {
+        Ok(dial) => Some(dial),
+        Err(err) => {
+            log::error!("YouTube cast: {err}");
+            None
+        }
+    };
+    (cast, dial)
 }
 
 fn settings(config: &Config, name: &str) -> Settings {
