@@ -125,6 +125,11 @@ func TestStateFanOutAndCommands(t *testing.T) {
 	if got := read(t, ctx, boardConn); got["cmd"] != "volume" || got["value"] != float64(40) {
 		t.Fatalf("board got %v", got)
 	}
+	// Whatever the value's type: a bool (mic_mute) is passed on too.
+	write(t, ctx, b2, map[string]any{"cmd": "mic_mute", "value": true})
+	if got := read(t, ctx, boardConn); got["cmd"] != "mic_mute" || got["value"] != true {
+		t.Fatalf("board got %v", got)
+	}
 
 	// Transcript: kept by the hub, sent whole on subscribe, deltas after.
 	write(t, ctx, boardConn, map[string]any{"type": "transcript", "seq": 2, "entries": []any{

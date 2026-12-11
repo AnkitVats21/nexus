@@ -618,7 +618,9 @@ func (h *Hub) fromBrowser(br *browser, data []byte) {
 		Cmd        string `json:"cmd"`
 		Transcript bool   `json:"transcript"`
 		Target     string `json:"target"`
-		Value      int    `json:"value"`
+		// Raw: commands for the board carry a number, a bool (mic_mute) or
+		// a string; the hub reads it only for its own commands.
+		Value json.RawMessage `json:"value"`
 	}
 	if err := json.Unmarshal(data, &cmd); err != nil || cmd.Cmd == "" {
 		return
@@ -626,8 +628,13 @@ func (h *Hub) fromBrowser(br *browser, data []byte) {
 	if cmd.Cmd == "speaker_volume" {
 		// A hub speaker's volume (the board's own goes to the board as
 		// "volume").
+		var vol int
+		if err := json.Unmarshal(cmd.Value, &vol); err != nil {
+			h.log.Warn("Speaker volume: not a number", "value", string(cmd.Value))
+			return
+		}
 		if h.music != nil {
-			if err := h.music.setVolume(cmd.Target, cmd.Value); err != nil {
+			if err := h.music.setVolume(cmd.Target, vol); err != nil {
 				h.log.Warn("Speaker volume", "target", cmd.Target, "err", err)
 			}
 		}
