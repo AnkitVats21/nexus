@@ -43,3 +43,7 @@ Thumbs.db
 
 # Wrangler (Cloudflare) local cache: account details
 .cloudflare/
+
+# Local build output and Python caches
+/nexus-hub
+__pycache__/
